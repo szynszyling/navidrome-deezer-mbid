@@ -1,8 +1,6 @@
 package main
 
 import (
-	"fmt"
-	"html"
 	"strings"
 
 	"github.com/navidrome/navidrome/plugins/pdk/go/host"
@@ -179,21 +177,6 @@ func (a *agent) GetArtistBiography(req metadata.ArtistRequest) (*metadata.Artist
 	if err != nil {
 		return &metadata.ArtistBiographyResponse{}, err
 	}
-	bio, err := a.wikipediaBiography(links)
-	if err != nil || bio != "" {
-		return &metadata.ArtistBiographyResponse{Biography: bio}, err
-	}
-	profile, err := a.geniusProfileForArtist(links, req.Name)
-	result := &metadata.ArtistBiographyResponse{}
-	if profile.Biography != "" {
-		a.trace("source=Genius outcome=selected")
-		// Prefer a short excerpt and link to the full description.
-		words := strings.Fields(profile.Biography)
-		excerpt := strings.Join(words[:min(len(words), 25)], " ")
-		if len(words) > 25 {
-			excerpt += "…"
-		}
-		result.Biography = fmt.Sprintf(`%s <a href=%q>Genius artist profile</a>`, html.EscapeString(excerpt), profile.URL)
-	}
-	return result, err
+	bio, err := a.artistBiography(links, req.Name)
+	return &metadata.ArtistBiographyResponse{Biography: bio}, err
 }

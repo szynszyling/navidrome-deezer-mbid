@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- When English is the first biography preference and English Wikipedia has no verified introduction, try an explicitly linked Genius profile before lower-priority Wikipedia languages. Skip punctuation-only Genius descriptions.
+
 ## 0.3.1
 
 - Prefer the Genius profile linked directly to an artist’s MusicBrainz record when Wikidata supplies a different profile. The plugin still verifies the exact linked Genius profile. Existing identity caches remain compatible.

@@ -148,13 +148,13 @@ func TestVerifiedBiographySurvivesTemporaryFailure(t *testing.T) {
 		return &host.HTTPResponse{StatusCode: 200, Body: []byte(`{"query":{"pages":[{"title":"Eve","pageprops":{"wikibase_item":"Q1"},"extract":"Verified biography"}]}}`)}, nil
 	}
 	links := artistLinks{MBID: jpEve, Wikidata: "Q1", Wikipedia: map[string]string{"en": "Eve"}}
-	first, err := a.wikipediaBiography(links)
+	first, err := a.wikipediaBiography(links, a.biographyLanguages())
 	if err != nil || !strings.Contains(first, "Verified biography") {
 		t.Fatalf("first biography = %q, %v", first, err)
 	}
 	advance(7 * day)
 	a.send = func(host.HTTPRequest) (*host.HTTPResponse, error) { return nil, errors.New("timeout") }
-	stale, err := a.wikipediaBiography(links)
+	stale, err := a.wikipediaBiography(links, a.biographyLanguages())
 	if err != nil || stale != first {
 		t.Fatalf("retained biography = %q, %v", stale, err)
 	}
@@ -167,7 +167,7 @@ func TestLegacyBiographyRequiresTheCurrentArticleAndLanguage(t *testing.T) {
 		t.Fatal(err)
 	}
 	links := artistLinks{MBID: jpEve, Wikidata: "Q1", Wikipedia: map[string]string{"en": "Eve", "pl": "Eve PL"}}
-	got, err := a.wikipediaBiography(links)
+	got, err := a.wikipediaBiography(links, a.biographyLanguages())
 	if err != nil || got != previous {
 		t.Fatalf("legacy English biography = %q, %v", got, err)
 	}
@@ -178,7 +178,7 @@ func TestLegacyBiographyRequiresTheCurrentArticleAndLanguage(t *testing.T) {
 		}
 		return &host.HTTPResponse{StatusCode: 200, Body: []byte(`{"query":{"pages":[{"title":"Eve PL","pageprops":{"wikibase_item":"Q1"},"extract":"Preferred Polish biography"}]}}`)}, nil
 	}
-	got, err = a.wikipediaBiography(links)
+	got, err = a.wikipediaBiography(links, a.biographyLanguages())
 	if err != nil || !strings.Contains(got, "Preferred Polish biography") {
 		t.Fatalf("preferred biography = %q, %v", got, err)
 	}

@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 )
 
 func (a *agent) biographyLanguages() []string {
@@ -31,11 +33,11 @@ func (a *agent) biographyLanguages() []string {
 	return []string{"en", "ja"}
 }
 
-func (a *agent) wikipediaBiography(links artistLinks) (string, error) {
+func (a *agent) wikipediaBiography(links artistLinks, languages []string) (string, error) {
 	if links.SupplementError != nil {
 		return "", links.SupplementError
 	}
-	for _, lang := range a.biographyLanguages() {
+	for _, lang := range languages {
 		title := links.Wikipedia[lang]
 		if title == "" {
 			continue
@@ -67,6 +69,31 @@ func (a *agent) wikipediaBiography(links artistLinks) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+func (a *agent) artistBiography(links artistLinks, displayName string) (string, error) {
+	languages := a.biographyLanguages()
+	wikipediaFirst := languages
+	if languages[0] == "en" && !links.Genius.Conflict && (links.Genius.ID != "" || links.Genius.Slug != "") {
+		wikipediaFirst = languages[:1]
+	}
+	if bio, err := a.wikipediaBiography(links, wikipediaFirst); bio != "" || err != nil {
+		return bio, err
+	}
+	profile, err := a.geniusProfileForArtist(links, displayName)
+	if strings.ContainsFunc(profile.Biography, unicode.IsLetter) {
+		words := strings.Fields(profile.Biography)
+		excerpt := strings.Join(words[:min(len(words), 25)], " ")
+		if len(words) > 25 {
+			excerpt += "…"
+		}
+		a.trace("source=Genius outcome=selected")
+		return fmt.Sprintf(`%s <a href=%q>Genius artist profile</a>`, html.EscapeString(excerpt), profile.URL), err
+	}
+	if (err != nil && !permanentFailure(err)) || len(wikipediaFirst) == len(languages) {
+		return "", err
+	}
+	return a.wikipediaBiography(links, languages[len(wikipediaFirst):])
 }
 
 func wikipediaArticleURL(lang, title string) string {

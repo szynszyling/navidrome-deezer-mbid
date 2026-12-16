@@ -7,7 +7,7 @@
 | Artist artwork | An eligible Wikimedia Commons portrait, followed by Genius and Deezer in the configured order. |
 | Artist page | A linked Deezer profile, then a verified Genius profile, then a unique official website. |
 | Top songs | Deezer’s top tracks for that artist ID. Navidrome maps the results to local tracks credited to the requested library artist. |
-| Biography | A Wikipedia introduction in the configured language order, then a short excerpt from the verified Genius profile when enabled. English precedes Japanese by default. |
+| Biography | Wikipedia in the configured language order, with an excerpt from Genius as a fallback. When English is first, a linked Genius profile can supply an excerpt before other Wikipedia languages. Genius descriptions do not carry a language label. |
 
 Each lookup starts with the artist MBID Navidrome supplies. Missing, invalid, or conflicting identification yields an empty result for the affected field. Both artist and album-artist MBIDs can come from tags written by MusicBrainz Picard. Deezer and Wikipedia work without credentials. Navidrome downloads artwork from the image URL returned by the plugin. [Artwork resolution](https://www.navidrome.org/docs/usage/artwork/)
 
