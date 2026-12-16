@@ -37,6 +37,7 @@ func normalizedMBID(raw string) string {
 type artistLinks struct {
 	MBID, Name, Deezer, Wikidata, YouTube, Official, Commons string
 	Genius                                                   geniusReference
+	GeniusSupplemental                                       bool `json:"-"`
 	Wikipedia                                                map[string]string
 	DeezerConflict, YouTubeConflict, OfficialConflict        bool
 	CommonsDirect, CommonsConflict                           bool
@@ -68,7 +69,7 @@ func (a *agent) musicBrainzLinks(rawMBID string) (artistLinks, error) {
 	if mbid == "" {
 		return artistLinks{}, nil
 	}
-	return sharedIdentityCache(a, "mb:identity-v2:"+mbid, func() (artistLinks, time.Duration, error) {
+	return loadCachedWithPrevious(a, "mb:identity-v2:"+mbid, a.claim, func() (artistLinks, time.Duration, error) {
 		record, resolved, found, err := a.fetchMusicBrainzArtist(mbid)
 		if err != nil || !found {
 			return artistLinks{}, negativeTTL, err
@@ -136,7 +137,7 @@ func (a *agent) musicBrainzLinks(rawMBID string) (artistLinks, error) {
 			ttl = 7 * day
 		}
 		return links, ttl, nil
-	})
+	}, func(links artistLinks) bool { return links.MBID != "" })
 }
 
 func (a *agent) fetchMusicBrainzArtist(id string) (musicBrainzArtist, string, bool, error) {

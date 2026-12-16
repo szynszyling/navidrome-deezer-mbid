@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.3
+
+- Reuse already verified Genius recording and channel matches when selecting biographies. English-first configurations can use these profiles before secondary Wikipedia languages without starting a new discovery lookup.
+- If an exact lookup for a Wikidata-only Genius slug misses, allow the existing video-evidence path to establish the profile independently. Direct MusicBrainz links and numeric Genius IDs retain precedence.
+- Preserve previously verified MusicBrainz and Wikidata identity snapshots for up to seven extra days during temporary provider failures. A confirmed removal still takes effect immediately.
+
 ## 0.3.2
 
 - When English is the first biography preference and English Wikipedia has no verified introduction, try an explicitly linked Genius profile before lower-priority Wikipedia languages. Skip punctuation-only Genius descriptions.

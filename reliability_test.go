@@ -132,13 +132,46 @@ func TestSharedIdentityCacheRechecksAfterReservation(t *testing.T) {
 		_ = a.set(key, []byte(`"already resolved"`), 60)
 		return func() { released = true }, nil
 	}
-	result, err := sharedIdentityCache(a, "test-identity", func() (string, time.Duration, error) {
+	result, err := loadCachedWithPrevious(a, "test-identity", a.claim, func() (string, time.Duration, error) {
 		t.Fatal("duplicate lookup")
 		return "", 0, nil
-	})
+	}, func(value string) bool { return value != "" })
 	if result != "already resolved" || err != nil || !claimed || !released {
 		t.Fatalf("shared result = %q, %v, claim = %v, release = %v", result, err, claimed, released)
 	}
+}
+
+func TestVerifiedIdentitySurvivesTemporaryFailure(t *testing.T) {
+	a := fixtureAgent(t, nil)
+	advance := testExpiringCache(a)
+	status := int32(200)
+	calls := 0
+	a.send = func(req host.HTTPRequest) (*host.HTTPResponse, error) {
+		calls++
+		if req.URL != mbURL(jpEve) {
+			t.Fatalf("unexpected request %s", req.URL)
+		}
+		return &host.HTTPResponse{
+			StatusCode: status,
+			Headers:    map[string]string{"Retry-After": "1"},
+			Body:       []byte(mbRecord(jpEve, relation("https://www.deezer.com/artist/19"))),
+		}, nil
+	}
+	check := func(wantID string, wantCalls int) {
+		t.Helper()
+		result, err := a.artistLinks(jpEve)
+		if err != nil || result.Deezer != wantID || calls != wantCalls {
+			t.Fatalf("artist = %+v, %v, calls = %d, want Deezer %q and %d calls", result, err, calls, wantID, wantCalls)
+		}
+	}
+	check("19", 1)
+	advance(7 * day)
+	status = 503
+	check("19", 2)
+	check("19", 2)
+	advance(time.Minute)
+	status = 404
+	check("", 3)
 }
 
 func TestVerifiedBiographySurvivesTemporaryFailure(t *testing.T) {

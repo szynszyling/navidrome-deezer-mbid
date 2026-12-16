@@ -97,8 +97,12 @@ func (a *agent) recordingVideos(mbid string) ([]recordingVideos, error) {
 	})
 }
 
+func geniusRecordingKey(mbid string) string {
+	return "genius:recording-match:" + mbid
+}
+
 func (a *agent) geniusFromRecordings(mbid, name, token string) (geniusReference, error) {
-	return cacheValue(a, "genius:recording-match:"+mbid, func() (geniusReference, time.Duration, error) {
+	return cacheValue(a, geniusRecordingKey(mbid), func() (geniusReference, time.Duration, error) {
 		recordings, err := a.recordingVideos(mbid)
 		if err != nil {
 			return geniusReference{}, 0, err

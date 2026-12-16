@@ -1,7 +1,7 @@
 {
   "name": "Deezer MBID",
   "author": "deezer-mbid contributors",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "MusicBrainz-centred artist artwork and metadata from Commons, Genius, Deezer and Wikipedia.",
   "website": "https://github.com/szynszyling/navidrome-deezer-mbid",
   "config": {

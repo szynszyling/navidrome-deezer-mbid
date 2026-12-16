@@ -14,26 +14,37 @@ func TestBiographyPrefersLinkedGeniusBeforeSecondaryWikipedia(t *testing.T) {
 	const qid = "Q97031549"
 	for _, tc := range []struct {
 		name, languages, description, want string
-		englishWikipedia                   bool
+		englishWikipedia, linked, cached   bool
 	}{
-		{"prefer English Wikipedia", "", "English Genius biography", "English Wikipedia biography", true},
-		{"try linked Genius next", "", "English Genius biography", "English Genius biography", false},
-		{"skip placeholder", "", "?", "Japanese Wikipedia biography", false},
-		{"respect Japanese first", `["ja","en"]`, "English Genius biography", "Japanese Wikipedia biography", true},
+		{"prefer English Wikipedia", "", "English Genius biography", "English Wikipedia biography", true, true, false},
+		{"try linked Genius next", "", "English Genius biography", "English Genius biography", false, true, false},
+		{"reuse a verified recording match", "", "English Genius biography", "English Genius biography", false, false, true},
+		{"keep Japanese when Genius is unverified", "", "English Genius biography", "Japanese Wikipedia biography", false, false, false},
+		{"skip placeholder", "", "?", "Japanese Wikipedia biography", false, true, false},
+		{"respect Japanese first", `["ja","en"]`, "English Genius biography", "Japanese Wikipedia biography", true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wikipedia := `"jawiki":{"title":"Japanese article"}`
 			if tc.englishWikipedia {
 				wikipedia += `,"enwiki":{"title":"English article"}`
 			}
+			relationships := []string{wikiRelation(qid)}
+			if tc.linked {
+				relationships = append(relationships, relation("https://api.genius.com/artists/1122924"))
+			}
 			fixtures := map[string]string{
-				mbURL(lyn):             artistRecord(lyn, "稲泉りん", wikiRelation(qid), relation("https://api.genius.com/artists/1122924")),
+				mbURL(lyn):             artistRecord(lyn, "稲泉りん", relationships...),
 				wikidataArtistURL(qid): wikiRecord(qid, `"sitelinks":{`+wikipedia+`}`),
 				geniusAPI + "/artists/1122924?text_format=plain": fmt.Sprintf(
 					`{"meta":{"status":200},"response":{"artist":{"id":1122924,"url":"https://genius.com/artists/Lyn","description":{"plain":%q}}}}`, tc.description),
 			}
 			a := fixtureAgent(t, fixtures)
 			useGenius(t, a, "genius")
+			if tc.cached {
+				if err := a.set("v1:"+geniusRecordingKey(lyn), []byte(`{"ID":"1122924","Slug":"lyn"}`), 3600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			config := a.config
 			a.config = func(key string) (string, bool) {
 				if key == "biographyLanguages" && tc.languages != "" {

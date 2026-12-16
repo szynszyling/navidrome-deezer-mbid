@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	userAgent   = "deezer-mbid/0.3.2 ( https://github.com/szynszyling/navidrome-deezer-mbid )"
+	userAgent   = "deezer-mbid/0.3.3 ( https://github.com/szynszyling/navidrome-deezer-mbid )"
 	day         = 24 * time.Hour
 	negativeTTL = 2 * time.Hour
 )
@@ -165,18 +165,16 @@ func cacheValue[T any](a *agent, key string, load func() (T, time.Duration, erro
 	return loadCached(a, key, nil, load)
 }
 
-func sharedIdentityCache[T any](a *agent, key string, load func() (T, time.Duration, error)) (T, error) {
-	return loadCached(a, key, a.claim, load)
+func readCacheValue[T any](a *agent, key string) (T, bool) {
+	var value T
+	data, found, _ := a.get("v1:" + key)
+	valid := found && json.Unmarshal(data, &value) == nil
+	return value, valid
 }
 
 func loadCached[T any](a *agent, key string, claim func(string) (func(), error), load func() (T, time.Duration, error)) (T, error) {
 	cacheKey := "v1:" + key
-	var cached T
-	read := func() bool {
-		data, ok, _ := a.get(cacheKey)
-		return ok && json.Unmarshal(data, &cached) == nil
-	}
-	if read() {
+	if cached, ok := readCacheValue[T](a, key); ok {
 		a.cacheTrace(key, "hit")
 		return cached, nil
 	}
@@ -184,10 +182,11 @@ func loadCached[T any](a *agent, key string, claim func(string) (func(), error),
 	if claim != nil {
 		release, err := claim(cacheKey)
 		if err != nil {
-			return cached, err
+			var empty T
+			return empty, err
 		}
 		defer release()
-		if read() {
+		if cached, ok := readCacheValue[T](a, key); ok {
 			a.cacheTrace(key, "hit_after_reservation")
 			return cached, nil
 		}
@@ -204,7 +203,11 @@ func loadCached[T any](a *agent, key string, claim func(string) (func(), error),
 // cacheWithPrevious retains verified results across brief outages. It runs in
 // the request lifecycle and lets Navidrome schedule any later refresh.
 func cacheWithPrevious[T any](a *agent, key string, load func() (T, time.Duration, error), usable func(T) bool) (T, error) {
-	return cacheValue(a, key, func() (T, time.Duration, error) {
+	return loadCachedWithPrevious(a, key, nil, load, usable)
+}
+
+func loadCachedWithPrevious[T any](a *agent, key string, claim func(string) (func(), error), load func() (T, time.Duration, error), usable func(T) bool) (T, error) {
+	return loadCached(a, key, claim, func() (T, time.Duration, error) {
 		value, ttl, err := load()
 		previous := "previous:" + key
 		if err != nil {

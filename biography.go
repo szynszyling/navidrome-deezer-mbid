@@ -74,7 +74,8 @@ func (a *agent) wikipediaBiography(links artistLinks, languages []string) (strin
 func (a *agent) artistBiography(links artistLinks, displayName string) (string, error) {
 	languages := a.biographyLanguages()
 	wikipediaFirst := languages
-	if languages[0] == "en" && !links.Genius.Conflict && (links.Genius.ID != "" || links.Genius.Slug != "") {
+	if languages[0] == "en" && !links.Genius.Conflict &&
+		(links.Genius.ID != "" || links.Genius.Slug != "" || a.hasCachedGeniusMatch(links, displayName)) {
 		wikipediaFirst = languages[:1]
 	}
 	if bio, err := a.wikipediaBiography(links, wikipediaFirst); bio != "" || err != nil {

@@ -63,9 +63,12 @@ func (a *agent) channelMusicVideos(channel string) ([]channelVideo, error) {
 	})
 }
 
+func geniusChannelKey(channel, canonicalName, displayName string) string {
+	return fmt.Sprintf("genius:channel-match:%s:%x", channel, sha256.Sum256([]byte(canonicalName+"\n"+displayName)))
+}
+
 func (a *agent) geniusFromChannel(channel, canonicalName, displayName, token string) (geniusReference, error) {
-	key := fmt.Sprintf("genius:channel-match:%s:%x", channel, sha256.Sum256([]byte(canonicalName+"\n"+displayName)))
-	return cacheValue(a, key, func() (geniusReference, time.Duration, error) {
+	return cacheValue(a, geniusChannelKey(channel, canonicalName, displayName), func() (geniusReference, time.Duration, error) {
 		videos, err := a.channelMusicVideos(channel)
 		if err != nil {
 			return geniusReference{}, 0, err

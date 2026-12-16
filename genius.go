@@ -103,23 +103,58 @@ func (a *agent) geniusProfileForArtist(links artistLinks, displayName string) (g
 	if token == "" || ref.Conflict || !slices.Contains(a.artworkProviders(), "genius") {
 		return geniusProfile{}, nil
 	}
-	if ref == (geniusReference{}) && links.Name != "" && links.MBID != "" {
+	if ref != (geniusReference{}) {
+		profile, err := a.geniusProfileForReference(ref, links.Name, token)
+		if profile.URL != "" || err != nil || ref.ID != "" || !links.GeniusSupplemental {
+			return profile, err
+		}
+		// An unresolvable Wikidata slug can be obsolete. Only independent
+		// recording or channel evidence may identify another profile.
+		a.trace("provider=Genius outcome=unresolved reason=supplemental_slug_unverified")
+	}
+	ref, err := a.geniusFromVideoEvidence(links, displayName, token)
+	if err != nil {
+		return geniusProfile{}, err
+	}
+	if ref.Conflict || ref.ID == "" {
+		return geniusProfile{}, links.SupplementError
+	}
+	return a.geniusProfileForReference(ref, links.Name, token)
+}
+
+func (a *agent) geniusFromVideoEvidence(links artistLinks, displayName, token string) (geniusReference, error) {
+	var ref geniusReference
+	if links.Name != "" && links.MBID != "" {
 		var err error
 		ref, err = a.geniusFromRecordings(links.MBID, links.Name, token)
 		if err != nil {
-			return geniusProfile{}, err
+			return geniusReference{}, err
 		}
 	}
 	if ref == (geniusReference{}) && links.YouTube != "" {
-		var err error
-		ref, err = a.geniusFromChannel(links.YouTube, links.Name, displayName, token)
-		if err != nil {
-			return geniusProfile{}, err
-		}
+		return a.geniusFromChannel(links.YouTube, links.Name, displayName, token)
 	}
-	if ref.Conflict || (ref.ID == "" && ref.Slug == "") {
-		return geniusProfile{}, links.SupplementError
+	return ref, nil
+}
+
+func (a *agent) hasCachedGeniusMatch(links artistLinks, displayName string) bool {
+	if links.MBID == "" {
+		return false
 	}
+	ref, found := readCacheValue[geniusReference](a, geniusRecordingKey(links.MBID))
+	if found && ref != (geniusReference{}) {
+		return !ref.Conflict && validGeniusID(ref.ID)
+	}
+	// If there is no cached recording outcome, the normal resolver still
+	// needs to check it for conflicts before it can use channel evidence.
+	if !found || links.YouTube == "" {
+		return false
+	}
+	ref, found = readCacheValue[geniusReference](a, geniusChannelKey(links.YouTube, links.Name, displayName))
+	return found && !ref.Conflict && validGeniusID(ref.ID)
+}
+
+func (a *agent) geniusProfileForReference(ref geniusReference, canonicalName, token string) (geniusProfile, error) {
 	key := "genius:profile-plain:" + ref.ID + ":" + ref.Slug
 	if ref.ID == "" {
 		// Previous slug lookups could cache a miss for featured artists.
@@ -129,7 +164,7 @@ func (a *agent) geniusProfileForArtist(links artistLinks, displayName string) (g
 		id := ref.ID
 		if id == "" {
 			var err error
-			id, err = a.geniusIDBySlug(ref.Slug, links.Name, token)
+			id, err = a.geniusIDBySlug(ref.Slug, canonicalName, token)
 			if id == "" || err != nil {
 				return geniusProfile{}, negativeTTL, err
 			}

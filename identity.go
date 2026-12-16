@@ -71,7 +71,7 @@ func wikidataArtistURL(qid string) string {
 }
 
 func (a *agent) wikidataArtist(qid string) (wikidataArtist, error) {
-	return sharedIdentityCache(a, "wikidata:artist:"+qid, func() (wikidataArtist, time.Duration, error) {
+	return loadCachedWithPrevious(a, "wikidata:artist:"+qid, a.claim, func() (wikidataArtist, time.Duration, error) {
 		var record struct {
 			Redirects []struct{ From, To string }
 			Entities  map[string]struct {
@@ -148,7 +148,7 @@ func (a *agent) wikidataArtist(qid string) (wikidataArtist, error) {
 			}
 		}
 		return result, 7 * day, nil
-	})
+	}, func(artist wikidataArtist) bool { return artist.ID != "" })
 }
 
 func mergeIdentifier(direct string, conflict bool, related []string) (string, bool) {
@@ -174,6 +174,7 @@ func (a *agent) artistLinks(rawMBID string) (links artistLinks, err error) {
 		}
 		if override.GeniusID != "" {
 			links.Genius = geniusReference{ID: override.GeniusID}
+			links.GeniusSupplemental = false
 		}
 		a.trace("effective_mbid=%s deezer=%q genius_id=%q genius_slug=%q wikidata=%q youtube=%q",
 			links.MBID, links.Deezer, links.Genius.ID, links.Genius.Slug, links.Wikidata, links.YouTube)
@@ -213,6 +214,7 @@ func (a *agent) artistLinks(rawMBID string) (links artistLinks, err error) {
 		// reference so a Wikidata ID cannot steer an exact MusicBrainz slug.
 		if links.Genius == (geniusReference{}) {
 			links.Genius = entity.Genius
+			links.GeniusSupplemental = entity.Genius != (geniusReference{})
 		} else if links.Genius.merge(entity.Genius).Conflict && !links.Genius.Conflict {
 			a.trace("provider=Genius outcome=ignored reason=musicbrainz_link_takes_precedence source=Wikidata")
 		}

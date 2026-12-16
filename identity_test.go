@@ -180,6 +180,42 @@ func TestGeniusMusicBrainzRelationshipTakesPrecedence(t *testing.T) {
 	}
 }
 
+func TestObsoleteWikidataGeniusSlugRequiresIndependentVideoEvidence(t *testing.T) {
+	const qid = "Q101"
+	for _, tc := range []struct {
+		name   string
+		direct bool
+		cached string
+		want   int
+	}{
+		{"use a verified recording match", false, `{"ID":"123","Slug":"current-profile"}`, 1},
+		{"skip a name match without evidence", false, `{}`, 0},
+		{"reject conflicting evidence", false, `{"Conflict":true}`, 0},
+		{"keep the direct MusicBrainz link authoritative", true, `{"ID":"123","Slug":"current-profile"}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			relationships := []string{wikiRelation(qid)}
+			if tc.direct {
+				relationships = append(relationships, relation("https://genius.com/artists/Old-profile"))
+			}
+			a := fixtureAgent(t, map[string]string{
+				mbURL(jpEve):                                 artistRecord(jpEve, "Old Profile", relationships...),
+				wikidataArtistURL(qid):                       wikiRecord(qid, `"claims":{"P2373":[`+wikiValue("Old-profile")+`]}`),
+				geniusAPI + "/search?q=old+profile":          geniusFixtureSearch(geniusFixtureHit(123, "Current-profile")),
+				geniusAPI + "/artists/123?text_format=plain": geniusFixtureProfile(123, "Current-profile", fixtureGeniusImage),
+			})
+			useGenius(t, a, "genius")
+			if err := a.set("v1:"+geniusRecordingKey(jpEve), []byte(tc.cached), 3600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := a.GetArtistImages(metadata.ArtistRequest{MBID: jpEve, Name: "Old Profile"})
+			if err != nil || len(got.Images) != tc.want {
+				t.Fatalf("images = %+v, %v, want %d", got, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestMusicBrainzArtistRedirect(t *testing.T) {
 	a := fixtureAgent(t, map[string]string{
 		mbURL(jpEve): artistRecord(jpEve, "Eve", relation("https://www.deezer.com/artist/19")),
