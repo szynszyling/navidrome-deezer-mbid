@@ -1,15 +1,47 @@
 {
   "name": "Deezer MBID",
   "author": "deezer-mbid contributors",
-  "version": "0.1.0",
-  "description": "Artist artwork and metadata resolved by MusicBrainz Artist ID.",
+  "version": "0.2.0",
+  "description": "Artist artwork and metadata from Deezer, Genius and Wikipedia resolved by MusicBrainz Artist ID.",
   "website": "https://github.com/szynszyling/navidrome-deezer-mbid",
+  "config": {
+    "schema": {
+      "type": "object",
+      "properties": {
+        "artworkProviders": {
+          "type": "string",
+          "title": "Artist artwork providers",
+          "description": "Try each provider in this order and use the first verified image. Genius requires a client access token.",
+          "default": "deezer,genius",
+          "oneOf": [
+            { "const": "deezer,genius", "title": "Deezer, then Genius" },
+            { "const": "genius,deezer", "title": "Genius, then Deezer" },
+            { "const": "deezer", "title": "Deezer only" },
+            { "const": "genius", "title": "Genius only" }
+          ]
+        },
+        "geniusAccessToken": {
+          "type": "string",
+          "title": "Genius client access token",
+          "description": "Optional. Create a client access token at genius.com/api-clients to enable Genius lookups."
+        }
+      }
+    },
+    "uiSchema": {
+      "type": "VerticalLayout",
+      "elements": [
+        { "type": "Control", "scope": "#/properties/artworkProviders" },
+        { "type": "Control", "scope": "#/properties/geniusAccessToken", "options": { "format": "password" } }
+      ]
+    }
+  },
   "permissions": {
     "http": {
-      "reason": "Look up artist relationships, Deezer metadata and linked Wikipedia biographies",
+      "reason": "Look up artist relationships, Deezer and Genius metadata, and linked Wikipedia biographies",
       "requiredHosts": [
         "musicbrainz.org",
         "api.deezer.com",
+        "api.genius.com",
         "www.wikidata.org",
         "en.wikipedia.org",
         "ja.wikipedia.org"

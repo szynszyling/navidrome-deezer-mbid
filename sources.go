@@ -29,6 +29,7 @@ func normalizedMBID(raw string) string {
 
 type artistLinks struct {
 	Deezer   string
+	Genius   geniusReference `json:",omitzero"`
 	Wikidata string
 }
 
@@ -56,7 +57,13 @@ func (a *agent) artistLinks(rawMBID string) (artistLinks, error) {
 	if mbid == "" {
 		return artistLinks{}, nil
 	}
-	return cacheValue(a, "mb:"+mbid, func() (artistLinks, time.Duration, error) {
+	key := "mb:" + mbid
+	// Older cache entries lack Genius relationships. Keep using them for
+	// installations without Genius enabled.
+	if a.geniusToken() != "" && slices.Contains(a.artworkProviders(), "genius") {
+		key = "mb:with-genius:" + mbid
+	}
+	return cacheValue(a, key, func() (artistLinks, time.Duration, error) {
 		var record musicBrainzArtist
 		found, err := a.fetch(musicBrainz, "https://musicbrainz.org/ws/2/artist/"+mbid+"?fmt=json&inc=url-rels", &record)
 		if err != nil || !found {
@@ -66,6 +73,7 @@ func (a *agent) artistLinks(rawMBID string) (artistLinks, error) {
 			return artistLinks{}, 0, retryLater(musicBrainz.name, time.Minute)
 		}
 		var deezerIDs, wikiIDs []string
+		var geniusLink geniusReference
 		for _, relation := range *record.Relations {
 			if relation.Ended || relation.TargetType != "url" {
 				continue
@@ -83,9 +91,11 @@ func (a *agent) artistLinks(rawMBID string) (artistLinks, error) {
 				if match := wikidataPath.FindStringSubmatch(u.EscapedPath()); relation.Type == "wikidata" && match != nil && !slices.Contains(wikiIDs, match[1]) {
 					wikiIDs = append(wikiIDs, match[1])
 				}
+			case "genius.com", "www.genius.com", "api.genius.com":
+				geniusLink = geniusLink.merge(geniusRelationship(u))
 			}
 		}
-		links := artistLinks{Deezer: singleID(deezerIDs), Wikidata: singleID(wikiIDs)}
+		links := artistLinks{Deezer: singleID(deezerIDs), Genius: geniusLink, Wikidata: singleID(wikiIDs)}
 		ttl := day
 		if links.Deezer != "" && links.Wikidata != "" {
 			ttl = 7 * day

@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	userAgent = "deezer-mbid/0.1.0 ( https://github.com/szynszyling/navidrome-deezer-mbid )"
+	userAgent = "deezer-mbid/0.2.0 ( https://github.com/szynszyling/navidrome-deezer-mbid )"
 	day       = 24 * time.Hour
 )
 
@@ -24,15 +24,17 @@ type service struct {
 var (
 	musicBrainz = service{"MusicBrainz", 1100 * time.Millisecond}
 	deezer      = service{"Deezer", 200 * time.Millisecond}
+	genius      = service{"Genius", time.Second}
 	wikidata    = service{"Wikidata", 200 * time.Millisecond}
 	wikipedia   = service{"Wikipedia", 200 * time.Millisecond}
 )
 
 type agent struct {
-	send  func(host.HTTPRequest) (*host.HTTPResponse, error)
-	get   func(string) ([]byte, bool, error)
-	set   func(string, []byte, int64) error
-	admit func(service) error
+	send   func(host.HTTPRequest) (*host.HTTPResponse, error)
+	get    func(string) ([]byte, bool, error)
+	set    func(string, []byte, int64) error
+	admit  func(service) error
+	config func(string) (string, bool)
 }
 
 func retryLater(serviceName string, delay time.Duration) error {
@@ -66,6 +68,10 @@ func (a *agent) cooldownRemaining(s service) time.Duration {
 }
 
 func (a *agent) fetch(s service, endpoint string, result any) (bool, error) {
+	return a.fetchJSON(s, endpoint, "", result)
+}
+
+func (a *agent) fetchJSON(s service, endpoint, token string, result any) (bool, error) {
 	if delay := a.cooldownRemaining(s); delay > 0 {
 		return false, retryLater(s.name, delay)
 	}
@@ -75,9 +81,17 @@ func (a *agent) fetch(s service, endpoint string, result any) (bool, error) {
 	if delay := a.cooldownRemaining(s); delay > 0 {
 		return false, retryLater(s.name, delay)
 	}
+	headers := map[string]string{"Accept": "application/json", "User-Agent": userAgent}
+	if token != "" {
+		u := trustedURL(endpoint)
+		if u == nil || u.Scheme != "https" || u.Host != "api.genius.com" || s != genius {
+			return false, fmt.Errorf("invalid Genius API endpoint")
+		}
+		headers["Authorization"] = "Bearer " + token
+	}
 	resp, err := a.send(host.HTTPRequest{
 		Method: "GET", URL: endpoint,
-		Headers:   map[string]string{"Accept": "application/json", "User-Agent": userAgent},
+		Headers:   headers,
 		TimeoutMs: 6000, NoFollowRedirects: true,
 	})
 	if err != nil || resp == nil {
@@ -86,6 +100,10 @@ func (a *agent) fetch(s service, endpoint string, result any) (bool, error) {
 	switch resp.StatusCode {
 	case 404, 410:
 		return false, nil
+	case 401, 403:
+		if s == genius {
+			return false, a.cooldown(s, 5*time.Minute)
+		}
 	case 429, 503:
 		return false, a.cooldown(s, retryAfter(resp.Headers["Retry-After"]))
 	case 200:
