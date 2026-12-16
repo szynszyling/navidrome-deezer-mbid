@@ -38,6 +38,8 @@ docker pull deluan/navidrome:0.64.2
 python3 scripts/smoke.py --image deluan/navidrome:0.64.2
 ```
 
+Use `python3 scripts/smoke.py --offline` to exercise WebAssembly in Navidrome with a Japanese fixture that has no MBID. This mode uses FFmpeg from the Navidrome image and checks that the plugin returns empty metadata without contacting a provider.
+
 ## Install on Navidrome 0.64.2
 
 1. Download `deezer-mbid.ndp` and `SHA256SUMS` from the [release](https://github.com/szynszyling/navidrome-deezer-mbid/releases), or build the package locally. For a downloaded package, run `sha256sum -c SHA256SUMS` in the download directory.

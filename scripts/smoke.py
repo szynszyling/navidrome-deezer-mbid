@@ -43,27 +43,34 @@ def wait_for(check, description, timeout=120):
     raise RuntimeError(f"Timed out waiting for {description}")
 
 
-def track(root, album, artist, title, duration, mbid=""):
+def track(root, album, artist, title, duration, mbid="", ffmpeg_image=None):
     tracks = root / album
     tracks.mkdir(parents=True)
     tags = ["artist=" + artist, "album_artist=" + artist, "album=" + album, "title=" + title]
     if mbid:
         tags.extend(["MUSICBRAINZ_ARTISTID=" + mbid, "MUSICBRAINZ_ALBUMARTISTID=" + mbid])
     args = [argument for tag in tags for argument in ("-metadata", tag)]
-    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono",
-        "-t", str(duration), *args, str(tracks / "01.flac"))
+    encoding = ("-v", "error", "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", str(duration), *args)
+    if ffmpeg_image:
+        run("docker", "run", "--rm", "--network", "none", "--pull", "never",
+            "--user", f"{os.getuid()}:{os.getgid()}", "--volume", f"{tracks}:/fixture",
+            "--entrypoint", "ffmpeg", ffmpeg_image, *encoding, "/fixture/01.flac")
+    else:
+        run("ffmpeg", *encoding, str(tracks / "01.flac"))
 
 
-def smoke(root, image, package):
+def smoke(root, image, package, offline=False):
     data = root / "data"
     music = root / "music"
     plugins = data / "plugins"
     plugins.mkdir(parents=True)
     artifact = plugins / "deezer-mbid.ndp"
     shutil.copyfile(package, artifact)
-    track(music, "Japanese fixture", "Eve", "Kaikai Kitan", 219, JAPANESE_EVE)
-    track(music, "American fixture", "Eve (US test fixture)", "Tambourine", 193, AMERICAN_EVE)
-    track(music, "Untagged fixture", "Smoke Artist Without MBID", "Silent", 1)
+    if not offline:
+        track(music, "Japanese fixture", "Eve", "Kaikai Kitan", 219, JAPANESE_EVE)
+        track(music, "American fixture", "Eve (US test fixture)", "Tambourine", 193, AMERICAN_EVE)
+    untagged_artist = "未識別のアーティスト"
+    track(music, "Untagged fixture", untagged_artist, "Silent", 1, ffmpeg_image=image if offline else None)
     name = ""
     password = secrets.token_urlsafe(24)
     auth = {"u": "smoke", "c": "deezer-mbid-smoke", "v": "1.16.1", "f": "json"}
@@ -108,7 +115,8 @@ def smoke(root, image, package):
         artists = rest("getArtists").get("artists", {})
         result = {(a.get("musicBrainzId") or a["name"]): a["id"]
                   for index in artists.get("index", []) for a in index["artist"]}
-        if {JAPANESE_EVE, AMERICAN_EVE, "Smoke Artist Without MBID"} <= result.keys():
+        expected = {untagged_artist} if offline else {JAPANESE_EVE, AMERICAN_EVE, untagged_artist}
+        if expected <= result.keys():
             return result
         return None
 
@@ -127,7 +135,17 @@ def smoke(root, image, package):
         run("docker", "stop", name)
         base = start()
         wait_for_server()
-        artists = wait_for(fixture_artists, "three separate fixture artists")
+        artists = wait_for(fixture_artists, "fixture artists")
+        untagged = info(artists[untagged_artist])
+        assert all(not untagged.get(key) for key in ("musicBrainzId", "lastFmUrl", "biography"))
+        if offline:
+            log = container_logs(name)
+            calls = [line for line in log.splitlines() if "plugin=deezer-mbid" in line]
+            assert any('msg="Plugin call succeeded"' in line and "function=nd_get_artist_biography" in line
+                       for line in calls), "The WASM biography function did not complete"
+            assert all('msg="HTTP request"' not in line for line in calls), "Untagged artist reached a provider"
+            print("The plugin ran under Navidrome and declined a Japanese artist without an MBID before any HTTP request.", flush=True)
+            return
         print("Scanner preserved the MBIDs of both fixture records and kept the untagged artist.", flush=True)
 
         def verify_eve(mbid, deezer_id):
@@ -172,8 +190,6 @@ def smoke(root, image, package):
         assert "Japanese" in refreshed["biography"]
         print("The authenticated metadata refresh replaced a stale artist biography and link.", flush=True)
 
-        untagged = info(artists["Smoke Artist Without MBID"])
-        assert all(not untagged.get(key) for key in ("musicBrainzId", "lastFmUrl", "biography"))
         def top_song():
             songs = rest("getTopSongs", id=artists[JAPANESE_EVE], count=10).get("topSongs", {})
             return [song for song in songs.get("song", []) if song["title"] == "Kaikai Kitan"]
@@ -197,9 +213,10 @@ def smoke(root, image, package):
     except Exception as error:
         if isinstance(error, subprocess.CalledProcessError) and error.stderr:
             print(error.stderr)
-        for line in container_logs(name).splitlines():
-            if 'plugin=deezer-mbid' in line or "level=fatal" in line:
-                print(line)
+        details = [line for line in container_logs(name).splitlines()
+                   if 'plugin=deezer-mbid' in line or "level=fatal" in line]
+        for line in details[-35:]:
+            print(line[:800])
         raise
     finally:
         subprocess.run(("docker", "stop", name), text=True, capture_output=True, timeout=20)
@@ -209,6 +226,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default="deluan/navidrome:0.64.2")
     parser.add_argument("--package", type=Path, default=Path("dist/deezer-mbid.ndp"))
+    parser.add_argument("--offline", action="store_true", help="Exercise Wasm with a Japanese fixture that has no MBID")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="deezer-mbid-smoke-") as directory:
-        smoke(Path(directory), options.image, options.package)
+        smoke(Path(directory), options.image, options.package, options.offline)

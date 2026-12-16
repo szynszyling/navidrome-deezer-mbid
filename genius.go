@@ -2,7 +2,6 @@ package main
 
 import (
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,12 +9,6 @@ import (
 )
 
 const geniusAPI = "https://api.genius.com"
-
-var (
-	geniusArtistPath = regexp.MustCompile(`^/artists/([A-Za-z0-9][A-Za-z0-9_-]{0,199})/?$`)
-	geniusAPIPath    = regexp.MustCompile(`^/artists/([1-9][0-9]{0,18})/?$`)
-	geniusNumericID  = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
-)
 
 type geniusReference struct {
 	ID       string
@@ -39,22 +32,47 @@ func (r geniusReference) merge(other geniusReference) geniusReference {
 }
 
 func geniusRelationship(u *url.URL) geniusReference {
+	path := strings.TrimSuffix(u.Path, "/")
 	switch strings.ToLower(u.Host) {
 	case "api.genius.com":
-		if match := geniusAPIPath.FindStringSubmatch(u.EscapedPath()); match != nil {
-			return geniusReference{ID: match[1]}
+		if id, ok := strings.CutPrefix(path, "/artists/"); ok && validGeniusID(id) {
+			return geniusReference{ID: id}
 		}
 	case "genius.com", "www.genius.com":
-		if match := geniusArtistPath.FindStringSubmatch(u.Path); match != nil {
-			return geniusReference{Slug: strings.ToLower(match[1])}
+		if slug, ok := strings.CutPrefix(path, "/artists/"); ok {
+			return geniusReference{Slug: normalizedGeniusSlug(slug)}
 		}
-		if path, ok := strings.CutPrefix(u.EscapedPath(), "/api"); ok {
-			if match := geniusAPIPath.FindStringSubmatch(path); match != nil {
-				return geniusReference{ID: match[1]}
-			}
+		if id, ok := strings.CutPrefix(path, "/api/artists/"); ok && validGeniusID(id) {
+			return geniusReference{ID: id}
 		}
 	}
 	return geniusReference{}
+}
+
+func validGeniusID(id string) bool {
+	if len(id) == 0 || len(id) > 19 || id[0] == '0' {
+		return false
+	}
+	for i := range len(id) {
+		if id[i] < '0' || id[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizedGeniusSlug(slug string) string {
+	if len(slug) == 0 || len(slug) > 200 {
+		return ""
+	}
+	for i := range len(slug) {
+		c := slug[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+			(i > 0 && (c == '-' || c == '_'))) {
+			return ""
+		}
+	}
+	return strings.ToLower(slug)
 }
 
 type geniusClaim struct {
@@ -87,14 +105,14 @@ func (a *agent) wikidataGenius(qid string) (geniusReference, error) {
 		}
 		var ref geniusReference
 		for _, claim := range entity.Claims.IDs {
-			if claim.Rank != "deprecated" && geniusNumericID.MatchString(claim.Snak.Value.Value) {
+			if claim.Rank != "deprecated" && validGeniusID(claim.Snak.Value.Value) {
 				ref = ref.merge(geniusReference{ID: claim.Snak.Value.Value})
 			}
 		}
 		for _, claim := range entity.Claims.Slugs {
 			if claim.Rank != "deprecated" {
-				if match := geniusArtistPath.FindStringSubmatch("/artists/" + claim.Snak.Value.Value); match != nil {
-					ref = ref.merge(geniusReference{Slug: strings.ToLower(match[1])})
+				if slug := normalizedGeniusSlug(claim.Snak.Value.Value); slug != "" {
+					ref = ref.merge(geniusReference{Slug: slug})
 				}
 			}
 		}
@@ -219,7 +237,7 @@ func (a *agent) searchGeniusProfile(slug, term, token string) (geniusReference, 
 		u := trustedURL(artist.URL)
 		if hit.Type == "song" && artist.ID > 0 && u != nil && geniusRelationship(u).Slug == slug {
 			id := strconv.FormatUint(artist.ID, 10)
-			if geniusNumericID.MatchString(id) {
+			if validGeniusID(id) {
 				ref = ref.merge(geniusReference{ID: id})
 			}
 		}
