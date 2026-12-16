@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	userAgent = "deezer-mbid/0.2.0 ( https://github.com/szynszyling/navidrome-deezer-mbid )"
+	userAgent = "deezer-mbid/0.2.5 ( https://github.com/szynszyling/navidrome-deezer-mbid )"
 	day       = 24 * time.Hour
 )
 
@@ -27,6 +27,7 @@ var (
 	genius      = service{"Genius", time.Second}
 	wikidata    = service{"Wikidata", 200 * time.Millisecond}
 	wikipedia   = service{"Wikipedia", 200 * time.Millisecond}
+	youtube     = service{"YouTube", time.Second}
 )
 
 type agent struct {
@@ -72,6 +73,12 @@ func (a *agent) fetch(s service, endpoint string, result any) (bool, error) {
 }
 
 func (a *agent) fetchJSON(s service, endpoint, token string, result any) (bool, error) {
+	return a.fetchResponse(s, endpoint, token, "application/json", func(body []byte) error {
+		return json.Unmarshal(body, result)
+	})
+}
+
+func (a *agent) fetchResponse(s service, endpoint, token, format string, decode func([]byte) error) (bool, error) {
 	if delay := a.cooldownRemaining(s); delay > 0 {
 		return false, retryLater(s.name, delay)
 	}
@@ -81,7 +88,7 @@ func (a *agent) fetchJSON(s service, endpoint, token string, result any) (bool, 
 	if delay := a.cooldownRemaining(s); delay > 0 {
 		return false, retryLater(s.name, delay)
 	}
-	headers := map[string]string{"Accept": "application/json", "User-Agent": userAgent}
+	headers := map[string]string{"Accept": format, "User-Agent": userAgent}
 	if token != "" {
 		u := trustedURL(endpoint)
 		if u == nil || u.Scheme != "https" || u.Host != "api.genius.com" || s != genius {
@@ -107,7 +114,7 @@ func (a *agent) fetchJSON(s service, endpoint, token string, result any) (bool, 
 	case 429, 503:
 		return false, a.cooldown(s, retryAfter(resp.Headers["Retry-After"]))
 	case 200:
-		if err := json.Unmarshal(resp.Body, result); err == nil {
+		if err := decode(resp.Body); err == nil {
 			return true, nil
 		}
 	}

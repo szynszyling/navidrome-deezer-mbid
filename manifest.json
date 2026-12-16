@@ -1,7 +1,7 @@
 {
   "name": "Deezer MBID",
   "author": "deezer-mbid contributors",
-  "version": "0.2.0",
+  "version": "0.2.5",
   "description": "Artist artwork and metadata from Deezer, Genius and Wikipedia resolved by MusicBrainz Artist ID.",
   "website": "https://github.com/szynszyling/navidrome-deezer-mbid",
   "config": {
@@ -11,11 +11,11 @@
         "artworkProviders": {
           "type": "string",
           "title": "Artist artwork providers",
-          "description": "Try each provider in this order and use the first verified image. Genius requires a client access token.",
-          "default": "deezer,genius",
+          "description": "Use the first image from a matched profile. If a provider has no image, try the next. Genius requires a client access token.",
+          "default": "genius,deezer",
           "oneOf": [
-            { "const": "deezer,genius", "title": "Deezer, then Genius" },
             { "const": "genius,deezer", "title": "Genius, then Deezer" },
+            { "const": "deezer,genius", "title": "Deezer, then Genius" },
             { "const": "deezer", "title": "Deezer only" },
             { "const": "genius", "title": "Genius only" }
           ]
@@ -42,6 +42,7 @@
         "musicbrainz.org",
         "api.deezer.com",
         "api.genius.com",
+        "www.youtube.com",
         "www.wikidata.org",
         "en.wikipedia.org",
         "ja.wikipedia.org"

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"html"
 	"strings"
 
 	"github.com/navidrome/navidrome/plugins/pdk/go/host"
@@ -22,11 +24,11 @@ func init() {
 func (a *agent) artworkProviders() []string {
 	if a.config != nil {
 		switch order, _ := a.config("artworkProviders"); order {
-		case "genius,deezer", "deezer", "genius":
+		case "genius,deezer", "deezer,genius", "deezer", "genius":
 			return strings.Split(order, ",")
 		}
 	}
-	return []string{"deezer", "genius"}
+	return []string{"genius", "deezer"}
 }
 
 func (a *agent) geniusToken() string {
@@ -45,7 +47,7 @@ func (a *agent) GetArtistURL(req metadata.ArtistRequest) (*metadata.ArtistURLRes
 	if links.Deezer != "" {
 		return &metadata.ArtistURLResponse{URL: "https://www.deezer.com/artist/" + links.Deezer}, nil
 	}
-	profile, err := a.geniusProfileForArtist(links)
+	profile, err := a.geniusProfileForArtist(links, req.MBID, req.Name)
 	return &metadata.ArtistURLResponse{URL: profile.URL}, err
 }
 
@@ -55,7 +57,6 @@ func (a *agent) GetArtistImages(req metadata.ArtistRequest) (*metadata.ArtistIma
 	if err != nil {
 		return result, err
 	}
-	var firstErr error
 	for _, provider := range a.artworkProviders() {
 		var images []metadata.ImageInfo
 		var providerErr error
@@ -66,7 +67,7 @@ func (a *agent) GetArtistImages(req metadata.ArtistRequest) (*metadata.ArtistIma
 			}
 		case "genius":
 			var profile geniusProfile
-			profile, providerErr = a.geniusProfileForArtist(links)
+			profile, providerErr = a.geniusProfileForArtist(links, req.MBID, req.Name)
 			if profile.Image != "" {
 				images = []metadata.ImageInfo{{URL: profile.Image}}
 			}
@@ -75,11 +76,13 @@ func (a *agent) GetArtistImages(req metadata.ArtistRequest) (*metadata.ArtistIma
 			result.Images = images
 			return result, nil
 		}
-		if firstErr == nil {
-			firstErr = providerErr
+		if providerErr != nil {
+			// A temporary failure is not a confirmed miss. Keep the preferred
+			// provider eligible on Navidrome's next attempt.
+			return result, providerErr
 		}
 	}
-	return result, firstErr
+	return result, nil
 }
 
 func (a *agent) GetArtistTopSongs(req metadata.TopSongsRequest) (*metadata.TopSongsResponse, error) {
@@ -110,9 +113,25 @@ func (a *agent) GetArtistTopSongs(req metadata.TopSongsRequest) (*metadata.TopSo
 
 func (a *agent) GetArtistBiography(req metadata.ArtistRequest) (*metadata.ArtistBiographyResponse, error) {
 	links, err := a.artistLinks(req.MBID)
-	if err != nil || links.Wikidata == "" {
+	if err != nil {
 		return &metadata.ArtistBiographyResponse{}, err
 	}
-	bio, err := a.biography(links.Wikidata)
-	return &metadata.ArtistBiographyResponse{Biography: bio}, err
+	if links.Wikidata != "" {
+		bio, err := a.biography(links.Wikidata)
+		if err != nil || bio != "" {
+			return &metadata.ArtistBiographyResponse{Biography: bio}, err
+		}
+	}
+	profile, err := a.geniusProfileForArtist(links, req.MBID, req.Name)
+	result := &metadata.ArtistBiographyResponse{}
+	if profile.Biography != "" {
+		// Prefer a short excerpt and link to the full description.
+		words := strings.Fields(profile.Biography)
+		excerpt := strings.Join(words[:min(len(words), 25)], " ")
+		if len(words) > 25 {
+			excerpt += "…"
+		}
+		result.Biography = fmt.Sprintf(`%s <a href=%q>Genius artist profile</a>`, html.EscapeString(excerpt), profile.URL)
+	}
+	return result, err
 }

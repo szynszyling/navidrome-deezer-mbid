@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"net/url"
 	"slices"
 	"strconv"
@@ -121,37 +123,60 @@ func (a *agent) wikidataGenius(qid string) (geniusReference, error) {
 }
 
 type geniusProfile struct {
-	URL   string
-	Image string
+	URL       string
+	Image     string
+	Biography string
 }
 
 type geniusArtist struct {
-	ID    uint64 `json:"id"`
-	URL   string `json:"url"`
-	Image string `json:"image_url"`
+	ID          uint64 `json:"id"`
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	Image       string `json:"image_url"`
+	Description struct {
+		Plain string `json:"plain"`
+	} `json:"description"`
 }
 
 type geniusMeta struct {
 	Status int `json:"status"`
 }
 
-func (a *agent) geniusProfileForArtist(links artistLinks) (geniusProfile, error) {
+func (a *agent) geniusProfileForArtist(links artistLinks, rawMBID, displayName string) (geniusProfile, error) {
 	token := a.geniusToken()
 	ref := links.Genius
 	if token == "" || ref.Conflict || !slices.Contains(a.artworkProviders(), "genius") {
 		return geniusProfile{}, nil
 	}
+	var wikiErr error
 	if ref.ID == "" && links.Wikidata != "" {
-		wiki, err := a.wikidataGenius(links.Wikidata)
-		if err != nil && ref.Slug == "" {
-			return geniusProfile{}, err
-		}
+		var wiki geniusReference
+		wiki, wikiErr = a.wikidataGenius(links.Wikidata)
 		ref = ref.merge(wiki)
 	}
-	if ref.Conflict || (ref.ID == "" && ref.Slug == "") {
-		return geniusProfile{}, nil
+	if ref == (geniusReference{}) && links.Name != "" && normalizedMBID(rawMBID) != "" {
+		var err error
+		ref, err = a.geniusFromRecordings(normalizedMBID(rawMBID), links.Name, token)
+		if err != nil {
+			return geniusProfile{}, err
+		}
 	}
-	return cacheValue(a, "genius:profile:"+ref.ID+":"+ref.Slug, func() (geniusProfile, time.Duration, error) {
+	if ref == (geniusReference{}) && links.YouTube != "" {
+		var err error
+		ref, err = a.geniusFromChannel(links.YouTube, links.Name, displayName, token)
+		if err != nil {
+			return geniusProfile{}, err
+		}
+	}
+	if ref.Conflict || (ref.ID == "" && ref.Slug == "") {
+		return geniusProfile{}, wikiErr
+	}
+	key := "genius:profile-plain:" + ref.ID + ":" + ref.Slug
+	if ref.ID == "" {
+		// Previous slug lookups could cache a miss for featured artists.
+		key = "genius:profile-by-slug:" + ref.Slug
+	}
+	return cacheValue(a, key, func() (geniusProfile, time.Duration, error) {
 		id := ref.ID
 		if id == "" {
 			var err error
@@ -166,7 +191,7 @@ func (a *agent) geniusProfileForArtist(links artistLinks) (geniusProfile, error)
 				Artist geniusArtist `json:"artist"`
 			} `json:"response"`
 		}
-		found, err := a.fetchJSON(genius, geniusAPI+"/artists/"+id, token, &profile)
+		found, err := a.fetchJSON(genius, geniusAPI+"/artists/"+id+"?text_format=plain", token, &profile)
 		if err != nil || !found {
 			return geniusProfile{}, day, err
 		}
@@ -185,7 +210,7 @@ func (a *agent) geniusProfileForArtist(links artistLinks) (geniusProfile, error)
 		if slug == "" || (ref.Slug != "" && slug != ref.Slug) {
 			return geniusProfile{}, day, nil
 		}
-		result := geniusProfile{URL: "https://genius.com" + u.EscapedPath()}
+		result := geniusProfile{URL: "https://genius.com" + u.EscapedPath(), Biography: strings.TrimSpace(artist.Description.Plain)}
 		image := trustedURL(artist.Image)
 		if image != nil && image.Scheme == "https" && allowedGeniusImage(image) {
 			result.Image = artist.Image
@@ -212,37 +237,59 @@ func (a *agent) geniusIDBySlug(slug, canonicalName, token string) (string, error
 }
 
 func (a *agent) searchGeniusProfile(slug, term, token string) (geniusReference, error) {
-	query := url.Values{"q": {term}}
-	var search struct {
-		Meta     geniusMeta `json:"meta"`
-		Response struct {
-			Hits []struct {
-				Type   string `json:"type"`
-				Result struct {
-					Artist geniusArtist `json:"primary_artist"`
-				} `json:"result"`
-			} `json:"hits"`
-		} `json:"response"`
-	}
-	found, err := a.fetchJSON(genius, geniusAPI+"/search?"+query.Encode(), token, &search)
-	if err != nil || !found {
+	hits, err := a.geniusSearch(term, token)
+	if err != nil {
 		return geniusReference{}, err
 	}
-	if search.Meta.Status != 200 {
-		return geniusReference{}, a.geniusAPIError(search.Meta.Status)
-	}
 	var ref geniusReference
-	for _, hit := range search.Response.Hits {
-		artist := hit.Result.Artist
-		u := trustedURL(artist.URL)
-		if hit.Type == "song" && artist.ID > 0 && u != nil && geniusRelationship(u).Slug == slug {
-			id := strconv.FormatUint(artist.ID, 10)
-			if validGeniusID(id) {
+	for _, hit := range hits {
+		if hit.Type != "song" {
+			continue
+		}
+		credits := slices.Concat([]geniusArtist{hit.Result.Artist}, hit.Result.PrimaryArtists, hit.Result.FeaturedArtists)
+		for _, credit := range credits {
+			u := trustedURL(credit.URL)
+			id := strconv.FormatUint(credit.ID, 10)
+			if validGeniusID(id) && u != nil && geniusRelationship(u).Slug == slug {
 				ref = ref.merge(geniusReference{ID: id})
 			}
 		}
 	}
 	return ref, nil
+}
+
+type geniusHit struct {
+	Type   string `json:"type"`
+	Result struct {
+		ID              uint64         `json:"id"`
+		Title           string         `json:"title"`
+		Artist          geniusArtist   `json:"primary_artist"`
+		PrimaryArtists  []geniusArtist `json:"primary_artists"`
+		FeaturedArtists []geniusArtist `json:"featured_artists"`
+	} `json:"result"`
+}
+
+func (a *agent) geniusSearch(term, token string) ([]geniusHit, error) {
+	// A later request can be deferred by the rate limiter. Keep completed
+	// searches so Navidrome's retry can proceed to the next API request.
+	key := fmt.Sprintf("genius:search-credits:%x", sha256.Sum256([]byte(term)))
+	return cacheValue(a, key, func() ([]geniusHit, time.Duration, error) {
+		query := url.Values{"q": {term}}
+		var search struct {
+			Meta     geniusMeta `json:"meta"`
+			Response struct {
+				Hits []geniusHit `json:"hits"`
+			} `json:"response"`
+		}
+		found, err := a.fetchJSON(genius, geniusAPI+"/search?"+query.Encode(), token, &search)
+		if err != nil || !found {
+			return nil, day, err
+		}
+		if search.Meta.Status != 200 {
+			return nil, 0, a.geniusAPIError(search.Meta.Status)
+		}
+		return search.Response.Hits, day, nil
+	})
 }
 
 func (a *agent) geniusAPIError(status int) error {

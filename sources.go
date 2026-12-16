@@ -32,6 +32,7 @@ type artistLinks struct {
 	Genius   geniusReference `json:",omitzero"`
 	Wikidata string
 	Name     string `json:",omitzero"`
+	YouTube  string `json:",omitzero"`
 }
 
 type musicBrainzArtist struct {
@@ -63,7 +64,7 @@ func (a *agent) artistLinks(rawMBID string) (artistLinks, error) {
 	// Older cache entries lack Genius relationships. Keep using them for
 	// installations without Genius enabled.
 	if a.geniusToken() != "" && slices.Contains(a.artworkProviders(), "genius") {
-		key = "mb:with-genius:" + mbid
+		key = "mb:genius-and-channel:" + mbid
 	}
 	return cacheValue(a, key, func() (artistLinks, time.Duration, error) {
 		var record musicBrainzArtist
@@ -74,7 +75,7 @@ func (a *agent) artistLinks(rawMBID string) (artistLinks, error) {
 		if normalizedMBID(record.ID) != mbid || record.Relations == nil {
 			return artistLinks{}, 0, retryLater(musicBrainz.name, time.Minute)
 		}
-		var deezerIDs, wikiIDs []string
+		var deezerIDs, wikiIDs, channels []string
 		var geniusLink geniusReference
 		for _, relation := range *record.Relations {
 			if relation.Ended || relation.TargetType != "url" {
@@ -95,9 +96,17 @@ func (a *agent) artistLinks(rawMBID string) (artistLinks, error) {
 				}
 			case "genius.com", "www.genius.com", "api.genius.com":
 				geniusLink = geniusLink.merge(geniusRelationship(u))
+			case "youtube.com", "www.youtube.com":
+				id, ok := strings.CutPrefix(strings.TrimSuffix(u.Path, "/"), "/channel/")
+				if relation.Type == "youtube" && ok && youtubeChannelPattern.MatchString(id) && !slices.Contains(channels, id) {
+					channels = append(channels, id)
+				}
 			}
 		}
-		links := artistLinks{Deezer: singleID(deezerIDs), Genius: geniusLink, Wikidata: singleID(wikiIDs), Name: record.Name}
+		links := artistLinks{
+			Deezer: singleID(deezerIDs), Genius: geniusLink, Wikidata: singleID(wikiIDs),
+			Name: record.Name, YouTube: singleID(channels),
+		}
 		ttl := day
 		if links.Deezer != "" && links.Wikidata != "" {
 			ttl = 7 * day

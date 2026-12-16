@@ -4,20 +4,26 @@
 
 | Metadata | Source |
 | --- | --- |
-| Artist artwork | The first verified image from the configured order of Deezer and Genius. |
+| Artist artwork | The first image from a matched artist profile, in the configured provider order. |
 | Artist page | A linked Deezer profile, with Genius as a fallback when enabled. |
 | Top songs | Deezer’s top tracks for that artist ID. Navidrome maps the results to local tracks credited to the requested library artist. |
-| Biography | Wikipedia introduction linked through the artist’s MusicBrainz Wikidata relationship. The article must point back to the same Wikidata item. English is preferred, with Japanese as a fallback. |
+| Biography | Wikipedia introduction linked through the artist’s MusicBrainz Wikidata relationship, with an excerpt from a verified Genius profile as a fallback when enabled. The Wikipedia article must point back to the same Wikidata item. English is preferred, with Japanese as a fallback. |
 
 Each lookup starts with the artist MBID Navidrome supplies. Missing, invalid, or conflicting identification yields an empty result for the affected field. Both artist and album-artist MBIDs can come from tags written by MusicBrainz Picard. Deezer and Wikipedia work without credentials. Navidrome downloads artwork from the image URL returned by the plugin. [Artwork resolution](https://www.navidrome.org/docs/usage/artwork/)
 
 ## Artwork providers
 
-Open **Plugins → Deezer MBID → Configure** in Navidrome to choose the artwork provider order. The default is **Deezer, then Genius**. You can also choose **Genius, then Deezer** or enable only one provider. Genius is skipped unless you configure its client access token.
+Open **Plugins → Deezer MBID → Configure** in Navidrome to choose the artwork provider order. The default for an unset preference is **Genius, then Deezer**. You can also choose **Deezer, then Genius** or enable only one provider. Genius is skipped unless you configure its client access token. Navidrome retries a temporary provider error before the plugin considers the next provider.
 
 Generate a client access token in your Genius account and enter it in the plugin's **Genius client access token** field. Navidrome stores the token with the plugin configuration. Keep it out of issue reports and configuration exports. [Genius API clients](https://genius.com/api-clients)
 
-Deezer uses a unique, active MusicBrainz artist relationship. For Genius, the plugin uses an explicit MusicBrainz relationship or a Genius identifier from the artist's linked Wikidata item. When only a profile URL is available, a Genius search result must point back to that exact profile before the plugin uses its numeric ID. Top tracks come from Deezer, and biographies come from verified Wikipedia articles. [Genius API](https://docs.genius.com/), [Wikidata Genius artist identifiers](https://www.wikidata.org/wiki/Property:P6351)
+To check a token before saving it in Navidrome, run `python3 scripts/check_genius_token.py` from the repository. The terminal hides the token while you paste it, and the script sends it directly to the Genius API over HTTPS.
+
+Deezer uses a unique, active MusicBrainz artist relationship. Genius first uses a MusicBrainz artist relationship or a Genius identifier from the linked Wikidata item. When only a profile URL is available, the plugin looks for that exact URL in the main, co-primary, and featured artist credits returned by Genius. Without an artist link, Genius can identify a profile when a MusicBrainz recording and Genius song share the same linked YouTube video and both credit the same sole main artist. This fallback checks a bounded sample of recordings, prioritizing music videos, and caches the result. Conflicting or missing evidence produces no match. [Genius API](https://docs.genius.com/), [MusicBrainz API](https://musicbrainz.org/doc/MusicBrainz_API), [Wikidata Genius artist identifiers](https://www.wikidata.org/wiki/Property:P6351)
+
+The plugin verifies the provider profile's identity. Artwork comes from that profile, so its accuracy depends on the provider's catalog.
+
+When recording links are insufficient, Genius can also use recent music videos from a unique YouTube channel linked on the MusicBrainz artist record. The Genius song must link the exact same video and list a sole main artist matching the MusicBrainz or local tagged artist name. The plugin reads the channel's public feed and uses Genius for the portrait.
 
 ## Build and test
 
@@ -59,9 +65,9 @@ Navidrome 0.64.2 groups identical artist display names into a single library rec
 
 ## Cache and rate limits
 
-Navidrome’s persistent plugin KV store holds successful responses and confirmed misses. Deezer artwork and top tracks and Genius profiles are cached for 24 hours. MusicBrainz relationships are cached for up to seven days, with a shorter lifetime for incomplete records. Temporary errors and quota responses take the retry path so they can be handled by Navidrome’s backoff. When artwork lookup falls back after a provider failure, the other provider uses its own rate limit and cooldown. The plugin’s private storage coordinates request spacing across concurrent WebAssembly calls. The MusicBrainz cadence is limited to one request per second per installation. MusicBrainz applies its IP-based limits across applications sharing the connection. [MusicBrainz API policy](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting)
+Navidrome’s persistent plugin KV store holds successful responses and confirmed misses. Deezer artwork and top tracks, Genius profiles, and intermediate Genius search and recording results are cached for 24 hours. MusicBrainz relationships are cached for up to seven days, with a shorter lifetime for incomplete records. Temporary errors and quota responses take the retry path so they can be handled by Navidrome’s backoff. A Genius lookup reuses completed requests on retry. Each provider has its own rate limit and cooldown. The plugin’s private storage coordinates request spacing across concurrent WebAssembly calls. The MusicBrainz cadence is limited to one request per second per installation. MusicBrainz applies its IP-based limits across applications sharing the connection. [MusicBrainz API policy](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting)
 
-The sandbox uses `musicbrainz.org`, `api.deezer.com`, `api.genius.com` when Genius is configured, `www.wikidata.org`, `en.wikipedia.org`, and `ja.wikipedia.org`. Navidrome fetches images from the provider CDN. Provider content remains subject to each source’s terms. Wikipedia excerpts link to the source article and the CC BY-SA 4.0 licence.
+The sandbox uses `musicbrainz.org`, `api.deezer.com`, `api.genius.com` and `www.youtube.com` when Genius is configured, `www.wikidata.org`, `en.wikipedia.org`, and `ja.wikipedia.org`. Navidrome fetches images from the provider CDN. Provider content remains subject to each source’s terms. Wikipedia excerpts link to the source article and the CC BY-SA 4.0 licence.
 
 Plugin code and the linked Navidrome Go PDK are distributed under [GPLv3](LICENSE). Dependency notices are included in the package.
 
