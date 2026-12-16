@@ -170,10 +170,20 @@ def smoke(root, image, package, offline=False):
         assert all("/images/artist/" in image and "/images/artist//" not in image for image in pictures.values())
         assert "Japanese" in japanese["biography"]
         assert "rapper" in american["biography"]
-        jp_cover = urllib.parse.urlencode({**auth, "id": "ar-" + artists[JAPANESE_EVE]})
-        with urllib.request.urlopen(base+"/rest/getCoverArt.view?"+jp_cover, timeout=15) as cover:
-            assert cover.headers.get_content_type().startswith("image/")
-            assert len(cover.read()) > 1024
+        def verify_japanese_cover():
+            with sqlite3.connect(f"file:{data / 'navidrome.db'}?mode=ro", uri=True) as db:
+                status = db.execute(
+                    "SELECT source, hash, trace FROM item_artwork WHERE item_kind='ar' AND item_id=?",
+                    (artists[JAPANESE_EVE],),
+                ).fetchone()
+            if not status or status[0] != "external:deezer-mbid" or not status[1]:
+                return False
+            assert pictures[JAPANESE_EVE] in status[2]
+            jp_cover = urllib.parse.urlencode({**auth, "id": "ar-" + artists[JAPANESE_EVE]})
+            with urllib.request.urlopen(base+"/rest/getCoverArt.view?"+jp_cover, timeout=15) as cover:
+                return cover.headers.get_content_type().startswith("image/") and len(cover.read()) > 1024
+
+        wait_for(verify_japanese_cover, "the fetched Japanese Eve artwork to be served")
         print("Both Eve profiles resolved to distinct Deezer images and biographies.", flush=True)
 
         # Seed the scratch database to simulate artwork and metadata cached by the old agent.
