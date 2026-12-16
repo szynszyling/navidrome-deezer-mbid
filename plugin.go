@@ -17,7 +17,9 @@ func init() {
 		get:    host.KVStoreGet,
 		set:    host.KVStoreSetWithTTL,
 		admit:  reserveRequest,
+		claim:  claimIdentity,
 		config: host.ConfigGet,
+		log:    pluginLog,
 	})
 }
 
@@ -35,28 +37,58 @@ func (a *agent) geniusToken() string {
 	if a.config == nil {
 		return ""
 	}
-	value, _ := a.config("geniusAccessToken")
+	value, configured := a.config("geniusAccessToken")
+	if !configured {
+		return ""
+	}
 	return strings.TrimSpace(value)
 }
 
 func (a *agent) GetArtistURL(req metadata.ArtistRequest) (*metadata.ArtistURLResponse, error) {
+	a = a.forArtist(req.MBID, "profile")
 	links, err := a.artistLinks(req.MBID)
 	if err != nil {
 		return &metadata.ArtistURLResponse{}, err
 	}
 	if links.Deezer != "" {
+		a.trace("source=Deezer outcome=selected")
 		return &metadata.ArtistURLResponse{URL: "https://www.deezer.com/artist/" + links.Deezer}, nil
 	}
-	profile, err := a.geniusProfileForArtist(links, req.MBID, req.Name)
+	profile, err := a.geniusProfileForArtist(links, req.Name)
+	if profile.URL == "" && links.Official != "" {
+		a.trace("source=official_website outcome=selected")
+		return &metadata.ArtistURLResponse{URL: links.Official}, nil
+	}
+	if err == nil && profile.URL == "" {
+		err = links.SupplementError
+	}
 	return &metadata.ArtistURLResponse{URL: profile.URL}, err
 }
 
 func (a *agent) GetArtistImages(req metadata.ArtistRequest) (*metadata.ArtistImagesResponse, error) {
+	a = a.forArtist(req.MBID, "artwork")
 	result := &metadata.ArtistImagesResponse{Images: []metadata.ImageInfo{}}
+	override := a.artistOverride(a.mbid)
+	if override.PortraitURL != "" {
+		a.trace("source=administrator outcome=selected")
+		result.Images = []metadata.ImageInfo{{URL: override.PortraitURL}}
+		return result, nil
+	}
 	links, err := a.artistLinks(req.MBID)
 	if err != nil {
 		return result, err
 	}
+	var commonsErr error
+	if a.commonsEnabled() {
+		var images []metadata.ImageInfo
+		images, commonsErr = a.commonsArtwork(links)
+		if len(images) > 0 {
+			a.trace("source=Commons outcome=selected")
+			result.Images = images
+			return result, nil
+		}
+	}
+	var permanentErr error
 	for _, provider := range a.artworkProviders() {
 		var images []metadata.ImageInfo
 		var providerErr error
@@ -67,32 +99,59 @@ func (a *agent) GetArtistImages(req metadata.ArtistRequest) (*metadata.ArtistIma
 			}
 		case "genius":
 			var profile geniusProfile
-			profile, providerErr = a.geniusProfileForArtist(links, req.MBID, req.Name)
+			profile, providerErr = a.geniusProfileForArtist(links, req.Name)
 			if profile.Image != "" {
 				images = []metadata.ImageInfo{{URL: profile.Image}}
 			}
 		}
 		if len(images) > 0 {
+			a.trace("source=%s outcome=selected", provider)
 			result.Images = images
 			return result, nil
 		}
 		if providerErr != nil {
+			if permanentFailure(providerErr) {
+				permanentErr = providerErr
+				continue
+			}
 			// A temporary failure is not a confirmed miss. Keep the preferred
 			// provider eligible on Navidrome's next attempt.
 			return result, providerErr
 		}
 	}
-	return result, nil
+	if commonsErr != nil {
+		return result, commonsErr
+	}
+	if permanentErr != nil {
+		return result, permanentErr
+	}
+	if links.SupplementError == nil {
+		a.trace("outcome=missing")
+	}
+	return result, links.SupplementError
+}
+
+func (a *agent) commonsEnabled() bool {
+	if a.config != nil {
+		if value, found := a.config("commonsArtwork"); found {
+			return strings.EqualFold(value, "true")
+		}
+	}
+	return len(a.artworkProviders()) > 1
 }
 
 func (a *agent) GetArtistTopSongs(req metadata.TopSongsRequest) (*metadata.TopSongsResponse, error) {
+	a = a.forArtist(req.MBID, "top_tracks")
 	result := &metadata.TopSongsResponse{Songs: []metadata.SongRef{}}
 	if req.Count <= 0 {
 		return result, nil
 	}
 	links, err := a.artistLinks(req.MBID)
-	if err != nil || links.Deezer == "" {
+	if err != nil {
 		return result, err
+	}
+	if links.Deezer == "" {
+		return result, links.SupplementError
 	}
 	tracks, err := a.deezerTopSongs(links.Deezer)
 	if err != nil {
@@ -108,23 +167,26 @@ func (a *agent) GetArtistTopSongs(req metadata.TopSongsRequest) (*metadata.TopSo
 			break
 		}
 	}
+	if len(result.Songs) > 0 {
+		a.trace("source=Deezer outcome=selected")
+	}
 	return result, nil
 }
 
 func (a *agent) GetArtistBiography(req metadata.ArtistRequest) (*metadata.ArtistBiographyResponse, error) {
+	a = a.forArtist(req.MBID, "biography")
 	links, err := a.artistLinks(req.MBID)
 	if err != nil {
 		return &metadata.ArtistBiographyResponse{}, err
 	}
-	if links.Wikidata != "" {
-		bio, err := a.biography(links.Wikidata)
-		if err != nil || bio != "" {
-			return &metadata.ArtistBiographyResponse{Biography: bio}, err
-		}
+	bio, err := a.wikipediaBiography(links)
+	if err != nil || bio != "" {
+		return &metadata.ArtistBiographyResponse{Biography: bio}, err
 	}
-	profile, err := a.geniusProfileForArtist(links, req.MBID, req.Name)
+	profile, err := a.geniusProfileForArtist(links, req.Name)
 	result := &metadata.ArtistBiographyResponse{}
 	if profile.Biography != "" {
+		a.trace("source=Genius outcome=selected")
 		// Prefer a short excerpt and link to the full description.
 		words := strings.Fields(profile.Biography)
 		excerpt := strings.Join(words[:min(len(words), 25)], " ")

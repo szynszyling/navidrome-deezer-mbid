@@ -59,7 +59,7 @@ func (a *agent) recordingVideos(mbid string) ([]recordingVideos, error) {
 		}
 		found, err := a.fetch(musicBrainz, "https://musicbrainz.org/ws/2/recording?"+query.Encode(), &response)
 		if err != nil || !found {
-			return nil, day, err
+			return nil, negativeTTL, err
 		}
 		if response.Recordings == nil {
 			return nil, 0, retryLater(musicBrainz.name, time.Minute)
@@ -90,6 +90,9 @@ func (a *agent) recordingVideos(mbid string) ([]recordingVideos, error) {
 			}
 			return 1
 		})
+		if len(eligible) == 0 {
+			return nil, negativeTTL, nil
+		}
 		return eligible, day, nil
 	})
 }
@@ -122,9 +125,12 @@ func (a *agent) geniusFromRecordings(mbid, name, token string) (geniusReference,
 				}
 				ref = ref.merge(match)
 				if ref.Conflict {
-					return ref, day, nil
+					return ref, negativeTTL, nil
 				}
 			}
+		}
+		if ref.ID == "" {
+			return ref, negativeTTL, nil
 		}
 		return ref, day, nil
 	})
@@ -187,8 +193,11 @@ func (a *agent) geniusSongCredit(id uint64, token string) (geniusRecordingCredit
 			return geniusRecordingCredit{}, 0, a.geniusAPIError(response.Meta.Status)
 		}
 		song := response.Response.Song
-		if song.ID != id || song.Primary.ID == 0 || len(song.Artists) != 1 || song.Artists[0].ID != song.Primary.ID {
-			return geniusRecordingCredit{}, day, nil
+		if song.ID != id {
+			return geniusRecordingCredit{}, 0, retryLater(genius.name, time.Minute)
+		}
+		if song.Primary.ID == 0 || len(song.Artists) != 1 || song.Artists[0].ID != song.Primary.ID {
+			return geniusRecordingCredit{}, negativeTTL, nil
 		}
 		u := trustedURL(song.Primary.URL)
 		if u == nil {

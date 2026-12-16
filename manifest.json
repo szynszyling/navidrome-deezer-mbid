@@ -1,8 +1,8 @@
 {
   "name": "Deezer MBID",
   "author": "deezer-mbid contributors",
-  "version": "0.2.5",
-  "description": "Artist artwork and metadata from Deezer, Genius and Wikipedia resolved by MusicBrainz Artist ID.",
+  "version": "0.3.0",
+  "description": "MusicBrainz-centred artist artwork and metadata from Commons, Genius, Deezer and Wikipedia.",
   "website": "https://github.com/szynszyling/navidrome-deezer-mbid",
   "config": {
     "schema": {
@@ -24,6 +24,43 @@
           "type": "string",
           "title": "Genius client access token",
           "description": "Optional. Create a client access token at genius.com/api-clients to enable Genius lookups."
+        },
+        "biographyLanguages": {
+          "type": "array",
+          "title": "Wikipedia biography languages",
+          "description": "Wikipedia edition codes in preference order.",
+          "default": ["en", "ja"],
+          "items": { "type": "string", "pattern": "^[a-z]{2,3}(-[a-z0-9]{2,8}){0,2}$" },
+          "uniqueItems": true,
+          "minItems": 1,
+          "maxItems": 8
+        },
+        "commonsArtwork": {
+          "type": "boolean",
+          "title": "Use verified Wikimedia Commons portraits",
+          "default": true
+        },
+        "diagnostics": {
+          "type": "boolean",
+          "title": "Log artist resolution diagnostics",
+          "default": false
+        },
+        "artistOverrides": {
+          "type": "array",
+          "title": "Artist overrides",
+          "description": "Optional administrator-reviewed values keyed by MusicBrainz artist ID.",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "required": ["mbid"],
+            "additionalProperties": false,
+            "properties": {
+              "mbid": { "type": "string", "title": "MusicBrainz artist ID", "pattern": "^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$" },
+              "portraitUrl": { "type": "string", "title": "Genius or Deezer portrait URL", "format": "uri" },
+              "deezerId": { "type": "string", "title": "Deezer artist ID", "pattern": "^[1-9][0-9]{0,18}$" },
+              "geniusId": { "type": "string", "title": "Genius artist ID", "pattern": "^[1-9][0-9]{0,18}$" }
+            }
+          }
         }
       }
     },
@@ -31,21 +68,25 @@
       "type": "VerticalLayout",
       "elements": [
         { "type": "Control", "scope": "#/properties/artworkProviders" },
-        { "type": "Control", "scope": "#/properties/geniusAccessToken", "options": { "format": "password" } }
+        { "type": "Control", "scope": "#/properties/geniusAccessToken", "options": { "format": "password" } },
+        { "type": "Control", "scope": "#/properties/biographyLanguages" },
+        { "type": "Control", "scope": "#/properties/commonsArtwork" },
+        { "type": "Control", "scope": "#/properties/diagnostics" },
+        { "type": "Control", "scope": "#/properties/artistOverrides" }
       ]
     }
   },
   "permissions": {
     "http": {
-      "reason": "Look up artist relationships, Deezer and Genius metadata, and linked Wikipedia biographies",
+      "reason": "Verify artist relationships, portraits and biographies through MusicBrainz and linked services",
       "requiredHosts": [
         "musicbrainz.org",
         "api.deezer.com",
         "api.genius.com",
         "www.youtube.com",
         "www.wikidata.org",
-        "en.wikipedia.org",
-        "ja.wikipedia.org"
+        "commons.wikimedia.org",
+        "*.wikipedia.org"
       ]
     },
     "kvstore": {

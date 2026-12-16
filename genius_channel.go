@@ -36,7 +36,7 @@ func (a *agent) channelMusicVideos(channel string) ([]channelVideo, error) {
 			return xml.Unmarshal(body, &feed)
 		})
 		if err != nil || !found {
-			return nil, day, err
+			return nil, negativeTTL, err
 		}
 		if (feed.Channel != channel && "UC"+feed.Channel != channel) ||
 			feed.Author != "https://www.youtube.com/channel/"+channel {
@@ -55,6 +55,9 @@ func (a *agent) channelMusicVideos(channel string) ([]channelVideo, error) {
 			if title != "" && len(title) <= 400 {
 				videos = append(videos, channelVideo{ID: entry.ID, Title: title})
 			}
+		}
+		if len(videos) == 0 {
+			return nil, negativeTTL, nil
 		}
 		return videos, day, nil
 	})
@@ -86,9 +89,12 @@ func (a *agent) geniusFromChannel(channel, canonicalName, displayName, token str
 				}
 			}
 			if ref != (geniusReference{}) {
+				if ref.Conflict {
+					return ref, negativeTTL, nil
+				}
 				return ref, day, nil
 			}
 		}
-		return geniusReference{}, day, nil
+		return geniusReference{}, negativeTTL, nil
 	})
 }

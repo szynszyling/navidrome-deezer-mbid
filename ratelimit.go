@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,6 +19,31 @@ func reserveRequest(s service) error {
 	return waitForSlot(dir, s, time.Now, time.Sleep)
 }
 
+func claimIdentity(key string) (func(), error) {
+	dir := filepath.Join(host.StorageGetStoragePath(), "identity-load", fmt.Sprintf("%x", sha256.Sum256([]byte(key))))
+	// Each Wasm call has a 30-second timeout. The next slot also observes this
+	// lease, so a terminated caller cannot strand a lock indefinitely.
+	lease := service{"Artist identity", time.Minute}
+	now := time.Now()
+	slot := now.UnixNano() / int64(lease.interval)
+	marker := filepath.Join(dir, strconv.FormatInt(slot, 10))
+	release := func() {
+		_ = os.Remove(marker)
+		_ = os.Remove(dir)
+	}
+	if err := reserveSlot(dir, lease, func() time.Time { return now }); err != nil {
+		if errors.Is(err, errSlotBusy) {
+			return nil, &lookupError{provider: lease.name, reason: "lookup_in_flight", delay: time.Second}
+		}
+		return nil, err
+	}
+	if time.Now().UnixNano()/int64(lease.interval) != slot {
+		release()
+		return nil, &lookupError{provider: lease.name, reason: "lookup_in_flight", delay: time.Second}
+	}
+	return release, nil
+}
+
 // Brief contention is routine when Navidrome loads several artists together.
 // Wait for capacity before asking the host to back off the whole agent.
 func waitForSlot(dir string, s service, now func() time.Time, sleep func(time.Duration)) error {
@@ -29,7 +56,7 @@ func waitForSlot(dir string, s service, now func() time.Time, sleep func(time.Du
 		}
 		remaining := deadline.Sub(now())
 		if remaining <= 0 {
-			return retryLater(s.name, s.interval)
+			return &lookupError{provider: s.name, reason: "local_rate_limit", delay: s.interval}
 		}
 		sleep(min(pollEvery, remaining))
 	}

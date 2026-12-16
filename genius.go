@@ -77,51 +77,6 @@ func normalizedGeniusSlug(slug string) string {
 	return strings.ToLower(slug)
 }
 
-type geniusClaim struct {
-	Rank string `json:"rank"`
-	Snak struct {
-		Value struct {
-			Value string `json:"value"`
-		} `json:"datavalue"`
-	} `json:"mainsnak"`
-}
-
-func (a *agent) wikidataGenius(qid string) (geniusReference, error) {
-	return cacheValue(a, "wikidata:genius:"+qid, func() (geniusReference, time.Duration, error) {
-		var record struct {
-			Entities map[string]struct {
-				ID     string `json:"id"`
-				Claims struct {
-					IDs   []geniusClaim `json:"P6351"`
-					Slugs []geniusClaim `json:"P2373"`
-				} `json:"claims"`
-			} `json:"entities"`
-		}
-		found, err := a.fetch(wikidata, "https://www.wikidata.org/wiki/Special:EntityData/"+qid+".json", &record)
-		if err != nil || !found {
-			return geniusReference{}, day, err
-		}
-		entity, ok := record.Entities[qid]
-		if !ok || entity.ID != qid {
-			return geniusReference{}, 0, retryLater(wikidata.name, time.Minute)
-		}
-		var ref geniusReference
-		for _, claim := range entity.Claims.IDs {
-			if claim.Rank != "deprecated" && validGeniusID(claim.Snak.Value.Value) {
-				ref = ref.merge(geniusReference{ID: claim.Snak.Value.Value})
-			}
-		}
-		for _, claim := range entity.Claims.Slugs {
-			if claim.Rank != "deprecated" {
-				if slug := normalizedGeniusSlug(claim.Snak.Value.Value); slug != "" {
-					ref = ref.merge(geniusReference{Slug: slug})
-				}
-			}
-		}
-		return ref, day, nil
-	})
-}
-
 type geniusProfile struct {
 	URL       string
 	Image     string
@@ -142,21 +97,15 @@ type geniusMeta struct {
 	Status int `json:"status"`
 }
 
-func (a *agent) geniusProfileForArtist(links artistLinks, rawMBID, displayName string) (geniusProfile, error) {
+func (a *agent) geniusProfileForArtist(links artistLinks, displayName string) (geniusProfile, error) {
 	token := a.geniusToken()
 	ref := links.Genius
 	if token == "" || ref.Conflict || !slices.Contains(a.artworkProviders(), "genius") {
 		return geniusProfile{}, nil
 	}
-	var wikiErr error
-	if ref.ID == "" && links.Wikidata != "" {
-		var wiki geniusReference
-		wiki, wikiErr = a.wikidataGenius(links.Wikidata)
-		ref = ref.merge(wiki)
-	}
-	if ref == (geniusReference{}) && links.Name != "" && normalizedMBID(rawMBID) != "" {
+	if ref == (geniusReference{}) && links.Name != "" && links.MBID != "" {
 		var err error
-		ref, err = a.geniusFromRecordings(normalizedMBID(rawMBID), links.Name, token)
+		ref, err = a.geniusFromRecordings(links.MBID, links.Name, token)
 		if err != nil {
 			return geniusProfile{}, err
 		}
@@ -169,20 +118,20 @@ func (a *agent) geniusProfileForArtist(links artistLinks, rawMBID, displayName s
 		}
 	}
 	if ref.Conflict || (ref.ID == "" && ref.Slug == "") {
-		return geniusProfile{}, wikiErr
+		return geniusProfile{}, links.SupplementError
 	}
 	key := "genius:profile-plain:" + ref.ID + ":" + ref.Slug
 	if ref.ID == "" {
 		// Previous slug lookups could cache a miss for featured artists.
 		key = "genius:profile-by-slug:" + ref.Slug
 	}
-	return cacheValue(a, key, func() (geniusProfile, time.Duration, error) {
+	profile, err := cacheWithPrevious(a, key, func() (geniusProfile, time.Duration, error) {
 		id := ref.ID
 		if id == "" {
 			var err error
 			id, err = a.geniusIDBySlug(ref.Slug, links.Name, token)
 			if id == "" || err != nil {
-				return geniusProfile{}, day, err
+				return geniusProfile{}, negativeTTL, err
 			}
 		}
 		var profile struct {
@@ -193,7 +142,7 @@ func (a *agent) geniusProfileForArtist(links artistLinks, rawMBID, displayName s
 		}
 		found, err := a.fetchJSON(genius, geniusAPI+"/artists/"+id+"?text_format=plain", token, &profile)
 		if err != nil || !found {
-			return geniusProfile{}, day, err
+			return geniusProfile{}, negativeTTL, err
 		}
 		if profile.Meta.Status != 200 {
 			return geniusProfile{}, 0, a.geniusAPIError(profile.Meta.Status)
@@ -204,19 +153,28 @@ func (a *agent) geniusProfileForArtist(links artistLinks, rawMBID, displayName s
 		}
 		u := trustedURL(artist.URL)
 		if u == nil || u.Scheme != "https" {
-			return geniusProfile{}, day, nil
+			a.trace("provider=Genius outcome=rejected reason=invalid_profile_url")
+			return geniusProfile{}, negativeTTL, nil
 		}
 		slug := geniusRelationship(u).Slug
 		if slug == "" || (ref.Slug != "" && slug != ref.Slug) {
-			return geniusProfile{}, day, nil
+			a.trace("provider=Genius outcome=rejected reason=profile_slug_mismatch")
+			return geniusProfile{}, negativeTTL, nil
 		}
 		result := geniusProfile{URL: "https://genius.com" + u.EscapedPath(), Biography: strings.TrimSpace(artist.Description.Plain)}
-		image := trustedURL(artist.Image)
-		if image != nil && image.Scheme == "https" && allowedGeniusImage(image) {
+		a.trace("provider=Genius id=%s slug=%s outcome=profile_verified", id, slug)
+		image := portraitURL(artist.Image)
+		if image != nil && allowedGeniusImage(image) {
 			result.Image = artist.Image
+		} else {
+			a.trace("provider=Genius outcome=rejected reason=no_suitable_portrait")
 		}
 		return result, day, nil
-	})
+	}, func(profile geniusProfile) bool { return profile.URL != "" })
+	if image := portraitURL(profile.Image); image == nil || !allowedGeniusImage(image) {
+		profile.Image = ""
+	}
+	return profile, err
 }
 
 func (a *agent) geniusIDBySlug(slug, canonicalName, token string) (string, error) {
@@ -283,10 +241,16 @@ func (a *agent) geniusSearch(term, token string) ([]geniusHit, error) {
 		}
 		found, err := a.fetchJSON(genius, geniusAPI+"/search?"+query.Encode(), token, &search)
 		if err != nil || !found {
-			return nil, day, err
+			return nil, negativeTTL, err
 		}
 		if search.Meta.Status != 200 {
 			return nil, 0, a.geniusAPIError(search.Meta.Status)
+		}
+		if search.Response.Hits == nil {
+			return nil, 0, retryLater(genius.name, time.Minute)
+		}
+		if len(search.Response.Hits) == 0 {
+			return nil, negativeTTL, nil
 		}
 		return search.Response.Hits, day, nil
 	})
@@ -295,7 +259,7 @@ func (a *agent) geniusSearch(term, token string) ([]geniusHit, error) {
 func (a *agent) geniusAPIError(status int) error {
 	switch status {
 	case 401, 403:
-		return a.cooldown(genius, 5*time.Minute)
+		return &lookupError{provider: genius.name, reason: "authorization"}
 	default:
 		return a.cooldown(genius, time.Minute)
 	}

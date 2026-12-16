@@ -158,7 +158,7 @@ func TestGeniusLinkedProfileUsesSecondarySongCredits(t *testing.T) {
 func TestGeniusWikidataNumericFallbackAndURL(t *testing.T) {
 	a := fixtureAgent(t, map[string]string{
 		mbURL(jpEve): mbRecord(jpEve, `{"type":"wikidata","target-type":"url","url":{"resource":"https://www.wikidata.org/wiki/Q29855173"}}`),
-		"https://www.wikidata.org/wiki/Special:EntityData/Q29855173.json": `{"entities":{"Q29855173":{"id":"Q29855173","claims":{
+		wikidataArtistURL("Q29855173"): `{"entities":{"Q29855173":{"id":"Q29855173","claims":{
 			"P6351":[{"rank":"normal","mainsnak":{"datavalue":{"value":"123"}}},{"rank":"deprecated","mainsnak":{"datavalue":{"value":"987"}}}],
 			"P2373":[{"rank":"normal","mainsnak":{"datavalue":{"value":"Eve-japanese"}}}],
 			"P577":[{"rank":"normal","mainsnak":{"datavalue":{"value":{"time":"+2025-01-01T00:00:00Z"}}}}]

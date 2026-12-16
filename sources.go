@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"html"
 	"net/url"
@@ -12,6 +13,12 @@ import (
 
 	"github.com/navidrome/navidrome/plugins/pdk/go/metadata"
 )
+
+const musicBrainzArtistAPI = "https://musicbrainz.org/ws/2/artist/"
+
+type musicBrainzRedirect string
+
+func (musicBrainzRedirect) Error() string { return "MusicBrainz artist redirected" }
 
 var (
 	mbidPattern  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -28,11 +35,12 @@ func normalizedMBID(raw string) string {
 }
 
 type artistLinks struct {
-	Deezer   string
-	Genius   geniusReference `json:",omitzero"`
-	Wikidata string
-	Name     string `json:",omitzero"`
-	YouTube  string `json:",omitzero"`
+	MBID, Name, Deezer, Wikidata, YouTube, Official, Commons string
+	Genius                                                   geniusReference
+	Wikipedia                                                map[string]string
+	DeezerConflict, YouTubeConflict, OfficialConflict        bool
+	CommonsDirect, CommonsConflict                           bool
+	SupplementError                                          error `json:"-"`
 }
 
 type musicBrainzArtist struct {
@@ -55,27 +63,21 @@ func singleID(ids []string) string {
 	return ""
 }
 
-func (a *agent) artistLinks(rawMBID string) (artistLinks, error) {
+func (a *agent) musicBrainzLinks(rawMBID string) (artistLinks, error) {
 	mbid := normalizedMBID(rawMBID)
 	if mbid == "" {
 		return artistLinks{}, nil
 	}
-	key := "mb:" + mbid
-	// Older cache entries lack Genius relationships. Keep using them for
-	// installations without Genius enabled.
-	if a.geniusToken() != "" && slices.Contains(a.artworkProviders(), "genius") {
-		key = "mb:genius-and-channel:" + mbid
-	}
-	return cacheValue(a, key, func() (artistLinks, time.Duration, error) {
-		var record musicBrainzArtist
-		found, err := a.fetch(musicBrainz, "https://musicbrainz.org/ws/2/artist/"+mbid+"?fmt=json&inc=url-rels", &record)
+	return sharedIdentityCache(a, "mb:identity-v2:"+mbid, func() (artistLinks, time.Duration, error) {
+		record, resolved, found, err := a.fetchMusicBrainzArtist(mbid)
 		if err != nil || !found {
-			return artistLinks{}, day, err
+			return artistLinks{}, negativeTTL, err
 		}
-		if normalizedMBID(record.ID) != mbid || record.Relations == nil {
+		if normalizedMBID(record.ID) != resolved || record.Relations == nil {
 			return artistLinks{}, 0, retryLater(musicBrainz.name, time.Minute)
 		}
-		var deezerIDs, wikiIDs, channels []string
+		var deezerIDs, wikiIDs, channels, websites, images []string
+		wikipedia := make(map[string][]string)
 		var geniusLink geniusReference
 		for _, relation := range *record.Relations {
 			if relation.Ended || relation.TargetType != "url" {
@@ -84,6 +86,21 @@ func (a *agent) artistLinks(rawMBID string) (artistLinks, error) {
 			u := trustedURL(relation.URL.Resource)
 			if u == nil {
 				continue
+			}
+			if relation.Type == "official homepage" {
+				if website := officialURL(u); website != "" {
+					websites = appendUnique(websites, website)
+				}
+			}
+			if relation.Type == "wikipedia" {
+				if lang, title := wikipediaTitle(u); title != "" {
+					wikipedia[lang] = appendUnique(wikipedia[lang], title)
+				}
+			}
+			if relation.Type == "image" && u.Hostname() == "commons.wikimedia.org" {
+				if file, ok := strings.CutPrefix(u.Path, "/wiki/File:"); ok && validCommonsFile(file) {
+					images = appendUnique(images, strings.ReplaceAll(file, "_", " "))
+				}
 			}
 			switch strings.ToLower(u.Host) {
 			case "deezer.com", "www.deezer.com":
@@ -96,7 +113,7 @@ func (a *agent) artistLinks(rawMBID string) (artistLinks, error) {
 				}
 			case "genius.com", "www.genius.com", "api.genius.com":
 				geniusLink = geniusLink.merge(geniusRelationship(u))
-			case "youtube.com", "www.youtube.com":
+			case "youtube.com", "www.youtube.com", "music.youtube.com":
 				id, ok := strings.CutPrefix(strings.TrimSuffix(u.Path, "/"), "/channel/")
 				if relation.Type == "youtube" && ok && youtubeChannelPattern.MatchString(id) && !slices.Contains(channels, id) {
 					channels = append(channels, id)
@@ -104,15 +121,79 @@ func (a *agent) artistLinks(rawMBID string) (artistLinks, error) {
 			}
 		}
 		links := artistLinks{
-			Deezer: singleID(deezerIDs), Genius: geniusLink, Wikidata: singleID(wikiIDs),
-			Name: record.Name, YouTube: singleID(channels),
+			MBID: resolved, Name: record.Name, Deezer: singleID(deezerIDs), Genius: geniusLink,
+			Wikidata: singleID(wikiIDs), YouTube: singleID(channels), Official: singleID(websites),
+			Wikipedia: make(map[string]string), DeezerConflict: len(deezerIDs) > 1,
+			YouTubeConflict: len(channels) > 1, OfficialConflict: len(websites) > 1,
+			Commons: singleID(images), CommonsDirect: len(images) == 1, CommonsConflict: len(images) > 1,
 		}
-		ttl := day
-		if links.Deezer != "" && links.Wikidata != "" {
+		for lang, titles := range wikipedia {
+			links.Wikipedia[lang] = singleID(titles)
+		}
+		ttl := negativeTTL
+		if links.Deezer != "" || links.Wikidata != "" || links.Genius.ID != "" || links.Genius.Slug != "" ||
+			links.YouTube != "" || links.Official != "" || links.Commons != "" || len(links.Wikipedia) != 0 {
 			ttl = 7 * day
 		}
 		return links, ttl, nil
 	})
+}
+
+func (a *agent) fetchMusicBrainzArtist(id string) (musicBrainzArtist, string, bool, error) {
+	// Cache the target separately so an alias lookup can resume if the host rate
+	// limiter defers the second request.
+	seen := []string{id}
+	for len(seen) <= 3 {
+		record, err := cacheValue(a, "mb:redirect-step:"+id, func() (musicBrainzArtistStep, time.Duration, error) {
+			endpoint := musicBrainzArtistAPI + id + "?fmt=json&inc=url-rels"
+			var data musicBrainzArtist
+			found, err := a.fetch(musicBrainz, endpoint, &data)
+			var redirect musicBrainzRedirect
+			if errors.As(err, &redirect) {
+				base, _ := url.Parse(endpoint)
+				target, parseErr := base.Parse(string(redirect))
+				if parseErr != nil || target.Scheme != "https" || target.Host != "musicbrainz.org" || target.User != nil {
+					return musicBrainzArtistStep{}, 0, retryLater(musicBrainz.name, time.Minute)
+				}
+				prefix := "/ws/2/artist/"
+				if strings.HasPrefix(target.Path, "/artist/") {
+					prefix = "/artist/"
+				}
+				raw, ok := strings.CutPrefix(strings.TrimSuffix(target.Path, "/"), prefix)
+				if next := normalizedMBID(raw); ok && next != "" {
+					return musicBrainzArtistStep{Target: next}, day, nil
+				}
+				return musicBrainzArtistStep{}, 0, retryLater(musicBrainz.name, time.Minute)
+			}
+			if err != nil || !found {
+				return musicBrainzArtistStep{}, 0, err
+			}
+			if data.Relations == nil || normalizedMBID(data.ID) != id {
+				return musicBrainzArtistStep{}, 0, retryLater(musicBrainz.name, time.Minute)
+			}
+			return musicBrainzArtistStep{Artist: &data}, 0, nil
+		})
+		if err != nil {
+			return musicBrainzArtist{}, "", false, err
+		}
+		if record.Artist != nil {
+			return *record.Artist, id, true, nil
+		}
+		if record.Target == "" {
+			return musicBrainzArtist{}, "", false, nil
+		}
+		if slices.Contains(seen, record.Target) {
+			break
+		}
+		id = record.Target
+		seen = append(seen, id)
+	}
+	return musicBrainzArtist{}, "", false, retryLater(musicBrainz.name, time.Minute)
+}
+
+type musicBrainzArtistStep struct {
+	Target string
+	Artist *musicBrainzArtist
 }
 
 type deezerError struct {
@@ -131,7 +212,7 @@ func (a *agent) handleDeezerError(fault *deezerError) error {
 }
 
 func (a *agent) deezerImages(id string) ([]metadata.ImageInfo, error) {
-	return cacheValue(a, "pictures:"+id, func() ([]metadata.ImageInfo, time.Duration, error) {
+	images, err := cacheWithPrevious(a, "pictures:"+id, func() ([]metadata.ImageInfo, time.Duration, error) {
 		var profile struct {
 			ID     uint64       `json:"id"`
 			XL     string       `json:"picture_xl"`
@@ -142,10 +223,10 @@ func (a *agent) deezerImages(id string) ([]metadata.ImageInfo, error) {
 		}
 		found, err := a.fetch(deezer, "https://api.deezer.com/artist/"+id, &profile)
 		if err != nil || !found {
-			return nil, day, err
+			return nil, negativeTTL, err
 		}
 		if profile.Error != nil {
-			return nil, day, a.handleDeezerError(profile.Error)
+			return nil, negativeTTL, a.handleDeezerError(profile.Error)
 		}
 		if strconv.FormatUint(profile.ID, 10) != id {
 			return nil, 0, retryLater(deezer.name, time.Minute)
@@ -155,18 +236,28 @@ func (a *agent) deezerImages(id string) ([]metadata.ImageInfo, error) {
 			{URL: profile.XL, Size: 1000}, {URL: profile.Big, Size: 500},
 			{URL: profile.Medium, Size: 250}, {URL: profile.Small, Size: 56},
 		} {
-			u := trustedURL(candidate.URL)
-			if u == nil || u.Scheme != "https" || (u.Host != "dzcdn.net" && !strings.HasSuffix(u.Host, ".dzcdn.net")) {
-				continue
+			if deezerPortrait(candidate.URL) {
+				images = append(images, candidate)
 			}
-			parts := strings.Split(u.EscapedPath(), "/")
-			if len(parts) != 5 || parts[1] != "images" || parts[2] != "artist" || parts[3] == "" || parts[4] == "" {
-				continue
-			}
-			images = append(images, candidate)
+		}
+		if len(images) == 0 {
+			a.trace("provider=Deezer outcome=rejected reason=no_suitable_portrait")
+			return nil, negativeTTL, nil
 		}
 		return images, day, nil
-	})
+	}, func(images []metadata.ImageInfo) bool { return len(images) > 0 })
+	// Older releases cached URLs before the current suitability checks.
+	return slices.DeleteFunc(images, func(image metadata.ImageInfo) bool { return !deezerPortrait(image.URL) }), err
+}
+
+func deezerPortrait(raw string) bool {
+	u := portraitURL(raw)
+	if u == nil || (u.Host != "dzcdn.net" && !strings.HasSuffix(u.Host, ".dzcdn.net")) {
+		return false
+	}
+	parts := strings.Split(u.Path, "/")
+	return len(parts) == 5 && parts[1] == "images" && parts[2] == "artist" &&
+		parts[3] != "" && strings.Trim(parts[3], "0") != ""
 }
 
 type deezerTrack struct {
@@ -180,17 +271,17 @@ type deezerTrack struct {
 }
 
 func (a *agent) deezerTopSongs(id string) ([]deezerTrack, error) {
-	return cacheValue(a, "top:"+id, func() ([]deezerTrack, time.Duration, error) {
+	return cacheWithPrevious(a, "top:"+id, func() ([]deezerTrack, time.Duration, error) {
 		var response struct {
 			Data  *[]deezerTrack `json:"data"`
 			Error *deezerError   `json:"error"`
 		}
 		found, err := a.fetch(deezer, "https://api.deezer.com/artist/"+id+"/top?limit=50", &response)
 		if err != nil || !found {
-			return nil, day, err
+			return nil, negativeTTL, err
 		}
 		if response.Error != nil {
-			return nil, day, a.handleDeezerError(response.Error)
+			return nil, negativeTTL, a.handleDeezerError(response.Error)
 		}
 		if response.Data == nil {
 			return nil, 0, retryLater(deezer.name, time.Minute)
@@ -204,41 +295,11 @@ func (a *agent) deezerTopSongs(id string) ([]deezerTrack, error) {
 			seen[track.ID] = true
 			tracks = append(tracks, track)
 		}
+		if len(tracks) == 0 {
+			return nil, negativeTTL, nil
+		}
 		return tracks, day, nil
-	})
-}
-
-func (a *agent) biography(qid string) (string, error) {
-	return cacheValue(a, "bio:"+qid, func() (string, time.Duration, error) {
-		var entityData struct {
-			Entities map[string]struct {
-				ID        string `json:"id"`
-				Sitelinks map[string]struct {
-					Title string `json:"title"`
-				} `json:"sitelinks"`
-			} `json:"entities"`
-		}
-		endpoint := "https://www.wikidata.org/wiki/Special:EntityData/" + qid + ".json"
-		found, err := a.fetch(wikidata, endpoint, &entityData)
-		if err != nil || !found {
-			return "", day, err
-		}
-		entity, ok := entityData.Entities[qid]
-		if !ok || entity.ID != qid {
-			return "", 0, retryLater(wikidata.name, time.Minute)
-		}
-		for _, lang := range []string{"en", "ja"} {
-			title := entity.Sitelinks[lang+"wiki"].Title
-			if title == "" {
-				continue
-			}
-			bio, err := a.wikipediaIntro(lang, title, qid)
-			if err != nil || bio != "" {
-				return bio, 7 * day, err
-			}
-		}
-		return "", day, nil
-	})
+	}, func(tracks []deezerTrack) bool { return len(tracks) > 0 })
 }
 
 func (a *agent) wikipediaIntro(lang, title, qid string) (string, error) {
@@ -268,7 +329,11 @@ func (a *agent) wikipediaIntro(lang, title, qid string) (string, error) {
 	for _, page := range response.Query.Pages {
 		_, disambiguation := page.Props["disambiguation"]
 		extract := strings.TrimSpace(page.Extract)
-		if page.Props["wikibase_item"] == qid && !disambiguation && page.Title != "" && extract != "" {
+		sameSubject := page.Props["wikibase_item"] == qid
+		if qid == "" {
+			sameSubject = strings.ReplaceAll(page.Title, "_", " ") == strings.ReplaceAll(title, "_", " ")
+		}
+		if sameSubject && !disambiguation && page.Title != "" && extract != "" {
 			source := site + "/wiki/" + url.PathEscape(strings.ReplaceAll(page.Title, " ", "_"))
 			return fmt.Sprintf(`%s <a href=%q>Wikipedia excerpt</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>)`, html.EscapeString(extract), source), nil
 		}

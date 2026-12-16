@@ -210,8 +210,8 @@ func TestLocalRequestContentionWaitsForAnotherSlot(t *testing.T) {
 
 func TestBiographyFollowsWikidataAndSkipsMismatchedArticles(t *testing.T) {
 	a := fixtureAgent(t, map[string]string{
-		mbURL(jpEve): mbRecord(jpEve, `{"type":"wikidata","target-type":"url","url":{"resource":"https://www.wikidata.org/wiki/Q29855173"}}`),
-		"https://www.wikidata.org/wiki/Special:EntityData/Q29855173.json": `{"entities":{"Q29855173":{"id":"Q29855173","sitelinks":{"enwiki":{"title":"Eve (Japanese singer)"},"jawiki":{"title":"Eve (歌手)"}}}}}`,
+		mbURL(jpEve):                   mbRecord(jpEve, `{"type":"wikidata","target-type":"url","url":{"resource":"https://www.wikidata.org/wiki/Q29855173"}}`),
+		wikidataArtistURL("Q29855173"): `{"entities":{"Q29855173":{"id":"Q29855173","sitelinks":{"enwiki":{"title":"Eve (Japanese singer)"},"jawiki":{"title":"Eve (歌手)"}}}}}`,
 	})
 	send := a.send
 	a.send = func(req host.HTTPRequest) (*host.HTTPResponse, error) {
