@@ -1,0 +1,193 @@
+"""Live smoke test against an isolated Navidrome container and synthetic FLACs."""
+
+import argparse
+import hashlib
+import json
+import os
+import secrets
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+JAPANESE_EVE = "66bdd1c9-d1c5-40b7-a487-5061fffbd87d"
+AMERICAN_EVE = "1ac10f5e-2079-4435-b78f-dda6ecdeba15"
+
+
+def run(*args, capture=True):
+    return subprocess.run(
+        args, check=True, text=True, capture_output=capture, timeout=90
+    ).stdout
+
+
+def container_logs(name):
+    result = subprocess.run(("docker", "logs", name), text=True, capture_output=True, timeout=10)
+    return result.stdout + result.stderr
+
+
+def wait_for(check, description, timeout=120):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            if result := check():
+                return result
+        except (OSError, TimeoutError):
+            pass
+        time.sleep(2)
+    raise RuntimeError(f"Timed out waiting for {description}")
+
+
+def track(root, album, artist, title, duration, mbid=""):
+    tracks = root / album
+    tracks.mkdir(parents=True)
+    tags = ["artist=" + artist, "album_artist=" + artist, "album=" + album, "title=" + title]
+    if mbid:
+        tags.extend(["MUSICBRAINZ_ARTISTID=" + mbid, "MUSICBRAINZ_ALBUMARTISTID=" + mbid])
+    args = [argument for tag in tags for argument in ("-metadata", tag)]
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono",
+        "-t", str(duration), *args, str(tracks / "01.flac"))
+
+
+def smoke(root, image, package):
+    data = root / "data"
+    music = root / "music"
+    plugins = data / "plugins"
+    plugins.mkdir(parents=True)
+    artifact = plugins / "deezer-mbid.ndp"
+    shutil.copyfile(package, artifact)
+    track(music, "Japanese fixture", "Eve", "Kaikai Kitan", 219, JAPANESE_EVE)
+    track(music, "American fixture", "Eve (US test fixture)", "Tambourine", 193, AMERICAN_EVE)
+    track(music, "Untagged fixture", "Smoke Artist Without MBID", "Silent", 1)
+    name = ""
+    password = secrets.token_urlsafe(24)
+    auth = {"u": "smoke", "c": "deezer-mbid-smoke", "v": "1.16.1", "f": "json"}
+    salt = secrets.token_hex(12)
+    auth.update(s=salt, t=hashlib.md5((password + salt).encode()).hexdigest())
+
+    def start():
+        nonlocal name
+        name = "deezer-mbid-smoke-" + secrets.token_hex(4)
+        run("docker", "run", "--rm", "-d", "--name", name,
+            "--pull", "never", "--user", f"{os.getuid()}:{os.getgid()}", "--publish", "127.0.0.1::4533",
+            "--volume", f"{data}:/data", "--volume", f"{music}:/music:ro",
+            "--env", "ND_AGENTS=deezer-mbid", "--env", "ND_PLUGINS_ENABLED=true",
+            "--env", "ND_TELEMETRY_ENABLED=false",
+            "--env", "ND_ARTISTARTPRIORITY=external",
+            "--env", "ND_LOGLEVEL=trace", image)
+        return "http://" + run("docker", "port", name, "4533/tcp").strip()
+
+    def cli(*args):
+        return run("docker", "exec", name, "/app/navidrome", *args)
+
+    def json_request(path, body=None):
+        req = urllib.request.Request(
+            base + path, data=None if body is None else json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=10) as response:
+            payload = response.read()
+            return json.loads(payload) if payload else None
+
+    def rest(method, **params):
+        query = urllib.parse.urlencode({**auth, **params})
+        return json_request(f"/rest/{method}.view?{query}")["subsonic-response"]
+
+    def wait_for_server():
+        wait_for(lambda: rest("ping"), "Navidrome HTTP")
+
+    def fixture_artists():
+        artists = rest("getArtists").get("artists", {})
+        result = {(a.get("musicBrainzId") or a["name"]): a["id"]
+                  for index in artists.get("index", []) for a in index["artist"]}
+        if {JAPANESE_EVE, AMERICAN_EVE, "Smoke Artist Without MBID"} <= result.keys():
+            return result
+        return None
+
+    def info(artist_id):
+        return rest("getArtistInfo2", id=artist_id).get("artistInfo2", {})
+
+    try:
+        base = start()
+        wait_for_server()
+        json_request("/auth/createAdmin", {"username": "smoke", "password": password})
+        print(cli("--version").strip(), flush=True)
+        cli("plugin", "validate", "/data/plugins/deezer-mbid.ndp")
+        cli("plugin", "rescan")
+        cli("plugin", "enable", "deezer-mbid")
+        # CLI updates the isolated database. Boot again to load the enabled plugin.
+        run("docker", "stop", name)
+        base = start()
+        wait_for_server()
+        artists = wait_for(fixture_artists, "three separate fixture artists")
+        print("Scanner preserved the MBIDs of both fixture records and kept the untagged artist.", flush=True)
+
+        def verify_eve(mbid, deezer_id):
+            def check():
+                result = info(artists[mbid])
+                if result.get("lastFmUrl") == f"https://www.deezer.com/artist/{deezer_id}" and result.get("largeImageUrl") and result.get("biography"):
+                    return result
+                return None
+            return wait_for(check, f"artwork, link and bio for Deezer artist {deezer_id}")
+
+        japanese = verify_eve(JAPANESE_EVE, 69128312)
+        american = verify_eve(AMERICAN_EVE, 837)
+        with sqlite3.connect(f"file:{data / 'navidrome.db'}?mode=ro", uri=True) as db:
+            pictures = dict(db.execute(
+                "SELECT mbz_artist_id, large_image_url FROM artist WHERE mbz_artist_id IN (?, ?)",
+                (JAPANESE_EVE, AMERICAN_EVE),
+            ))
+        assert len(pictures) == 2 and pictures[JAPANESE_EVE] != pictures[AMERICAN_EVE]
+        assert all("/images/artist/" in image and "/images/artist//" not in image for image in pictures.values())
+        assert "Japanese" in japanese["biography"]
+        assert "rapper" in american["biography"]
+        jp_cover = urllib.parse.urlencode({**auth, "id": "ar-" + artists[JAPANESE_EVE]})
+        with urllib.request.urlopen(base+"/rest/getCoverArt.view?"+jp_cover, timeout=15) as cover:
+            assert cover.headers.get_content_type().startswith("image/")
+            assert len(cover.read()) > 1024
+        print("Both Eve profiles resolved to distinct Deezer images and biographies.", flush=True)
+
+        untagged = info(artists["Smoke Artist Without MBID"])
+        assert all(not untagged.get(key) for key in ("musicBrainzId", "lastFmUrl", "biography"))
+        def top_song():
+            songs = rest("getTopSongs", id=artists[JAPANESE_EVE], count=10).get("topSongs", {})
+            return [song for song in songs.get("song", []) if song["title"] == "Kaikai Kitan"]
+        wait_for(top_song, "Kaikai Kitan in the Japanese Eve top songs")
+        assert "https://api.deezer.com/artist/69128312/top?limit=50" in container_logs(name)
+        print("Untagged artist received no external metadata. Top songs matched the tagged fixture.", flush=True)
+
+        run("docker", "stop", name)
+        base = start()
+        wait_for_server()
+        assert top_song()
+        log = container_logs(name)
+        assert "/top?limit=50" not in log, "top tracks cache was refetched after restart"
+        print("Plugin top tracks cache survived the server restart.", flush=True)
+
+        cli("plugin", "disable", "deezer-mbid")
+        artifact.unlink()
+        cli("plugin", "rescan")
+        assert "deezer-mbid" not in cli("plugin", "list")
+        print("Plugin disabled and package removed; rescan confirmed removal.", flush=True)
+    except Exception as error:
+        if isinstance(error, subprocess.CalledProcessError) and error.stderr:
+            print(error.stderr)
+        for line in container_logs(name).splitlines():
+            if 'plugin=deezer-mbid' in line or "level=fatal" in line:
+                print(line)
+        raise
+    finally:
+        subprocess.run(("docker", "stop", name), text=True, capture_output=True, timeout=20)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image", default="deluan/navidrome:0.64.2")
+    parser.add_argument("--package", type=Path, default=Path("dist/deezer-mbid.ndp"))
+    options = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="deezer-mbid-smoke-") as directory:
+        smoke(Path(directory), options.image, options.package)

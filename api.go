@@ -1,0 +1,113 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+
+	"github.com/navidrome/navidrome/plugins/pdk/go/host"
+)
+
+const (
+	userAgent = "deezer-mbid/0.1.0 (Navidrome metadata plugin)"
+	day       = 24 * time.Hour
+)
+
+type service struct {
+	name     string
+	interval time.Duration
+}
+
+var (
+	musicBrainz = service{"MusicBrainz", 1100 * time.Millisecond}
+	deezer      = service{"Deezer", 200 * time.Millisecond}
+	wikidata    = service{"Wikidata", 200 * time.Millisecond}
+	wikipedia   = service{"Wikipedia", 200 * time.Millisecond}
+)
+
+type agent struct {
+	send  func(host.HTTPRequest) (*host.HTTPResponse, error)
+	get   func(string) ([]byte, bool, error)
+	set   func(string, []byte, int64) error
+	admit func(service) error
+}
+
+func retryLater(serviceName string, delay time.Duration) error {
+	seconds := max(int64(1), int64((delay+time.Second-1)/time.Second))
+	return fmt.Errorf("%s temporarily unavailable: agent(retry_later:%d)", serviceName, seconds)
+}
+
+func (a *agent) cooldown(s service, delay time.Duration) error {
+	until := time.Now().Add(delay).UnixMilli()
+	_ = a.set("cooldown:"+s.name, []byte(strconv.FormatInt(until, 10)), int64(delay/time.Second)+1)
+	return retryLater(s.name, delay)
+}
+
+func retryAfter(raw string) time.Duration {
+	if seconds, err := strconv.ParseInt(raw, 10, 32); err == nil && seconds > 0 {
+		return time.Duration(seconds) * time.Second
+	}
+	if stamp, err := http.ParseTime(raw); err == nil && time.Until(stamp) > 0 {
+		return time.Until(stamp)
+	}
+	return time.Minute
+}
+
+func (a *agent) fetch(s service, endpoint string, result any) (bool, error) {
+	cooldown, ok, _ := a.get("cooldown:" + s.name)
+	if ok {
+		ms, _ := strconv.ParseInt(string(cooldown), 10, 64)
+		if delay := time.Until(time.UnixMilli(ms)); delay > 0 {
+			return false, retryLater(s.name, delay)
+		}
+	}
+	if err := a.admit(s); err != nil {
+		return false, err
+	}
+	resp, err := a.send(host.HTTPRequest{
+		Method: "GET", URL: endpoint,
+		Headers:   map[string]string{"Accept": "application/json", "User-Agent": userAgent},
+		TimeoutMs: 6000, NoFollowRedirects: true,
+	})
+	if err != nil || resp == nil {
+		return false, a.cooldown(s, 15*time.Second)
+	}
+	switch resp.StatusCode {
+	case 404, 410:
+		return false, nil
+	case 429, 503:
+		return false, a.cooldown(s, retryAfter(resp.Headers["Retry-After"]))
+	case 200:
+		if err := json.Unmarshal(resp.Body, result); err == nil {
+			return true, nil
+		}
+	}
+	return false, a.cooldown(s, 30*time.Second)
+}
+
+func cacheValue[T any](a *agent, key string, load func() (T, time.Duration, error)) (T, error) {
+	key = "v1:" + key
+	var cached T
+	bytes, ok, _ := a.get(key)
+	if ok && json.Unmarshal(bytes, &cached) == nil {
+		return cached, nil
+	}
+	value, ttl, err := load()
+	if err == nil {
+		if bytes, marshalErr := json.Marshal(value); marshalErr == nil {
+			_ = a.set(key, bytes, int64(ttl/time.Second))
+		}
+	}
+	return value, err
+}
+
+func trustedURL(raw string) *url.URL {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Host == "" || u.Port() != "" {
+		return nil
+	}
+	return u
+}

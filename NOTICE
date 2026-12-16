@@ -1,0 +1,11 @@
+Deezer MBID
+Copyright (c) 2026 deezer-mbid contributors
+SPDX-License-Identifier: GPL-3.0-only
+
+The plugin links the Navidrome Go Plugin Development Kit from Navidrome v0.64.2
+(commit 101145742f4762164202cb4858c9126258bdc463), distributed under GPLv3.
+PDK sources: https://github.com/navidrome/navidrome/tree/v0.64.2/plugins/pdk/go
+
+See the licenses directory for notices for the Extism Go PDK and the Go and
+TinyGo runtime code used in the build. The repository's go.mod and go.sum
+identify the Go module dependencies.

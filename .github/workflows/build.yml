@@ -1,0 +1,44 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - name: Install TinyGo
+        run: |
+          curl --fail --silent --show-error --location \
+            https://github.com/tinygo-org/tinygo/releases/download/v0.45.0/tinygo0.45.0.linux-amd64.tar.gz \
+            --output "$RUNNER_TEMP/tinygo.tar.gz"
+          echo "a8557e525b8b125b02ca52b6ece5ec3bd9bda8e6d9a04321a3b3a9c5c82bc8a8  $RUNNER_TEMP/tinygo.tar.gz" | sha256sum --check
+          tar --extract --gzip --file "$RUNNER_TEMP/tinygo.tar.gz" --directory "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/tinygo/bin" >> "$GITHUB_PATH"
+      - name: Test and compare builds
+        run: |
+          make test
+          make build
+          make build DIST="$RUNNER_TEMP/rebuild"
+          cmp dist/deezer-mbid.ndp "$RUNNER_TEMP/rebuild/deezer-mbid.ndp"
+          (cd dist && sha256sum deezer-mbid.ndp > SHA256SUMS)
+      - name: Validate the package on Navidrome 0.64.2
+        run: |
+          docker run --rm --network none \
+            --volume "$PWD/dist:/check:ro" \
+            deluan/navidrome:0.64.2 plugin validate /check/deezer-mbid.ndp
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: deezer-mbid
+          path: |
+            dist/deezer-mbid.ndp
+            dist/SHA256SUMS
+          if-no-files-found: error

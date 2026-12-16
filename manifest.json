@@ -1,0 +1,25 @@
+{
+  "name": "Deezer MBID",
+  "author": "deezer-mbid contributors",
+  "version": "0.1.0",
+  "description": "Artist artwork and metadata resolved by MusicBrainz Artist ID.",
+  "permissions": {
+    "http": {
+      "reason": "Look up artist relationships, Deezer metadata and linked Wikipedia biographies",
+      "requiredHosts": [
+        "musicbrainz.org",
+        "api.deezer.com",
+        "www.wikidata.org",
+        "en.wikipedia.org",
+        "ja.wikipedia.org"
+      ]
+    },
+    "kvstore": {
+      "reason": "Cache verified artist relationships, metadata and API cooldowns across restarts",
+      "maxSize": "25MB"
+    },
+    "storage": {
+      "reason": "Share atomic API rate-limit reservations between concurrent plugin calls"
+    }
+  }
+}
