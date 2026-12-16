@@ -31,10 +31,12 @@ type artistLinks struct {
 	Deezer   string
 	Genius   geniusReference `json:",omitzero"`
 	Wikidata string
+	Name     string `json:",omitzero"`
 }
 
 type musicBrainzArtist struct {
 	ID        string `json:"id"`
+	Name      string `json:"name"`
 	Relations *[]struct {
 		Type       string `json:"type"`
 		TargetType string `json:"target-type"`
@@ -95,7 +97,7 @@ func (a *agent) artistLinks(rawMBID string) (artistLinks, error) {
 				geniusLink = geniusLink.merge(geniusRelationship(u))
 			}
 		}
-		links := artistLinks{Deezer: singleID(deezerIDs), Genius: geniusLink, Wikidata: singleID(wikiIDs)}
+		links := artistLinks{Deezer: singleID(deezerIDs), Genius: geniusLink, Wikidata: singleID(wikiIDs), Name: record.Name}
 		ttl := day
 		if links.Deezer != "" && links.Wikidata != "" {
 			ttl = 7 * day

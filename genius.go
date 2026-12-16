@@ -137,7 +137,7 @@ func (a *agent) geniusProfileForArtist(links artistLinks) (geniusProfile, error)
 		id := ref.ID
 		if id == "" {
 			var err error
-			id, err = a.geniusIDBySlug(ref.Slug, token)
+			id, err = a.geniusIDBySlug(ref.Slug, links.Name, token)
 			if id == "" || err != nil {
 				return geniusProfile{}, day, err
 			}
@@ -176,8 +176,25 @@ func (a *agent) geniusProfileForArtist(links artistLinks) (geniusProfile, error)
 	})
 }
 
-func (a *agent) geniusIDBySlug(slug, token string) (string, error) {
-	query := url.Values{"q": {strings.NewReplacer("-", " ", "_", " ").Replace(slug)}}
+func (a *agent) geniusIDBySlug(slug, canonicalName, token string) (string, error) {
+	slugQuery := strings.NewReplacer("-", " ", "_", " ").Replace(slug)
+	ref, err := a.searchGeniusProfile(slug, slugQuery, token)
+	if err != nil || ref.Conflict || ref.ID != "" {
+		return ref.ID, err
+	}
+	// Disambiguated slugs such as Eve-jpn can differ from Genius's indexed
+	// artist names. This second query discovers candidates by name, but only
+	// an exact profile URL match can establish their identity.
+	canonicalName = strings.TrimSpace(canonicalName)
+	if canonicalName == "" || len(canonicalName) > 400 || strings.EqualFold(canonicalName, slugQuery) {
+		return "", nil
+	}
+	ref, err = a.searchGeniusProfile(slug, canonicalName, token)
+	return ref.ID, err
+}
+
+func (a *agent) searchGeniusProfile(slug, term, token string) (geniusReference, error) {
+	query := url.Values{"q": {term}}
 	var search struct {
 		Meta     geniusMeta `json:"meta"`
 		Response struct {
@@ -191,10 +208,10 @@ func (a *agent) geniusIDBySlug(slug, token string) (string, error) {
 	}
 	found, err := a.fetchJSON(genius, geniusAPI+"/search?"+query.Encode(), token, &search)
 	if err != nil || !found {
-		return "", err
+		return geniusReference{}, err
 	}
 	if search.Meta.Status != 200 {
-		return "", a.geniusAPIError(search.Meta.Status)
+		return geniusReference{}, a.geniusAPIError(search.Meta.Status)
 	}
 	var ref geniusReference
 	for _, hit := range search.Response.Hits {
@@ -207,7 +224,7 @@ func (a *agent) geniusIDBySlug(slug, token string) (string, error) {
 			}
 		}
 	}
-	return ref.ID, nil
+	return ref, nil
 }
 
 func (a *agent) geniusAPIError(status int) error {

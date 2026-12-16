@@ -118,7 +118,10 @@ func TestGeniusDoesNotSelectAnAmbiguousOrUnverifiedArtist(t *testing.T) {
 		{
 			name:      "same name wrong artist URL",
 			relations: []string{relation("https://genius.com/artists/Eve-japanese")},
-			extra:     map[string]string{searchURL: geniusFixtureSearch(geniusFixtureHit(837, "Eve"))},
+			extra: map[string]string{
+				searchURL:                   geniusFixtureSearch(geniusFixtureHit(837, "Eve")),
+				geniusAPI + "/search?q=Eve": geniusFixtureSearch(geniusFixtureHit(837, "Eve")),
+			},
 		},
 		{
 			name:      "conflicting exact results",
@@ -157,6 +160,20 @@ func TestGeniusDoesNotSelectAnAmbiguousOrUnverifiedArtist(t *testing.T) {
 				t.Fatalf("unverified Genius result = %+v, %v", result, err)
 			}
 		})
+	}
+}
+
+func TestGeniusDisambiguatedSlugCanBeFoundThroughLinkedName(t *testing.T) {
+	a := fixtureAgent(t, map[string]string{
+		mbURL(jpEve):                    mbRecord(jpEve, relation("https://genius.com/artists/Eve-jpn")),
+		geniusAPI + "/search?q=eve+jpn": geniusFixtureSearch(),
+		geniusAPI + "/search?q=Eve":     geniusFixtureSearch(geniusFixtureHit(837, "Eve"), geniusFixtureHit(123, "Eve-jpn")),
+		geniusAPI + "/artists/123":      geniusFixtureProfile(123, "Eve-jpn", fixtureGeniusImage),
+	})
+	useGenius(t, a, "genius")
+	result, err := a.GetArtistImages(metadata.ArtistRequest{Name: "ナビドローム表示名", MBID: jpEve})
+	if err != nil || len(result.Images) != 1 || result.Images[0].URL != fixtureGeniusImage {
+		t.Fatalf("verified Genius profile from an alternate query = %+v, %v", result, err)
 	}
 }
 
