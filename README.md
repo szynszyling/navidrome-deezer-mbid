@@ -4,26 +4,49 @@
 
 | Metadata | Source |
 | --- | --- |
-| Artist artwork | The first image from a matched artist profile, in the configured provider order. |
-| Artist page | A linked Deezer profile, with Genius as a fallback when enabled. |
+| Artist artwork | An eligible Wikimedia Commons portrait, followed by Genius and Deezer in the configured order. |
+| Artist page | A linked Deezer profile, then a verified Genius profile, then a unique official website. |
 | Top songs | Deezer’s top tracks for that artist ID. Navidrome maps the results to local tracks credited to the requested library artist. |
-| Biography | Wikipedia introduction linked through the artist’s MusicBrainz Wikidata relationship, with an excerpt from a verified Genius profile as a fallback when enabled. The Wikipedia article must point back to the same Wikidata item. English is preferred, with Japanese as a fallback. |
+| Biography | A Wikipedia introduction in the configured language order, then a short excerpt from the verified Genius profile when enabled. English precedes Japanese by default. |
 
 Each lookup starts with the artist MBID Navidrome supplies. Missing, invalid, or conflicting identification yields an empty result for the affected field. Both artist and album-artist MBIDs can come from tags written by MusicBrainz Picard. Deezer and Wikipedia work without credentials. Navidrome downloads artwork from the image URL returned by the plugin. [Artwork resolution](https://www.navidrome.org/docs/usage/artwork/)
 
 ## Artwork providers
 
-Open **Plugins → Deezer MBID → Configure** in Navidrome to choose the artwork provider order. The default for an unset preference is **Genius, then Deezer**. You can also choose **Deezer, then Genius** or enable only one provider. Genius is skipped unless you configure its client access token. Navidrome retries a temporary provider error before the plugin considers the next provider.
+Open **Plugins → Deezer MBID → Configure** in Navidrome. Commons is independently switchable and takes precedence when enabled. The default profile-provider order is **Genius, then Deezer**. An existing single-provider configuration keeps using only that provider until Commons is explicitly enabled. Genius requires a client access token. A temporary failure in the chosen profile provider requests a Navidrome retry, while a confirmed absence or permanent credential rejection allows the next verified profile.
 
 Generate a client access token in your Genius account and enter it in the plugin's **Genius client access token** field. Navidrome stores the token with the plugin configuration. Keep it out of issue reports and configuration exports. [Genius API clients](https://genius.com/api-clients)
 
 To check a token before saving it in Navidrome, run `python3 scripts/check_genius_token.py` from the repository. The terminal hides the token while you paste it, and the script sends it directly to the Genius API over HTTPS.
 
-Deezer uses a unique, active MusicBrainz artist relationship. Genius first uses a MusicBrainz artist relationship or a Genius identifier from the linked Wikidata item. When only a profile URL is available, the plugin looks for that exact URL in the main, co-primary, and featured artist credits returned by Genius. Without an artist link, Genius can identify a profile when a MusicBrainz recording and Genius song share the same linked YouTube video and both credit the same sole main artist. This fallback checks a bounded sample of recordings, prioritizing music videos, and caches the result. Conflicting or missing evidence produces no match. [Genius API](https://docs.genius.com/), [MusicBrainz API](https://musicbrainz.org/doc/MusicBrainz_API), [Wikidata Genius artist identifiers](https://www.wikidata.org/wiki/Property:P6351)
+### Identity and fallback order
+
+- MusicBrainz supplies the canonical artist record. The plugin follows validated MusicBrainz artist redirects and explicit Wikidata entity redirects. One cached Wikidata response supplies identifiers, portraits, and Wikipedia sitelinks across metadata fields.
+- The resolver reconciles active MusicBrainz and linked Wikidata identifiers for Deezer (`P2722`), Genius (`P2373`/`P6351`), and YouTube (`P2397`). Conflicting IDs disqualify that provider. A Wikidata backlink to a different MBID disqualifies that entity. When a linked item has several MBIDs, provider identifiers stay scoped to the direct MusicBrainz relationships.
+- Commons accepts a unique linked MusicBrainz file or Wikidata image (`P18`). When a Wikidata subject is available, the file must identify that subject as its sole structured depicts (`P180`) claim. The image must be a suitably sized JPEG, PNG, or WebP with machine-readable public-domain or CC0 status. Illustrations and logos are eligible. [Commons image metadata](https://www.mediawiki.org/wiki/API:Imageinfo), [Commons depicts statements](https://commons.wikimedia.org/wiki/Commons:Depicts), [Commons reuse guidance](https://commons.wikimedia.org/wiki/Commons:Reuse)
+- Genius checks the exact linked artist URL against main, co-primary, and featured credits. If the artist lacks a Genius link, the plugin samples MusicBrainz recordings, then marked music videos from a uniquely linked YouTube channel. These paths require the exact same video ID and a sole main artist credit consistent with the identified artist. [Genius API](https://docs.genius.com/), [MusicBrainz API](https://musicbrainz.org/doc/MusicBrainz_API), [Wikidata music identifiers](https://www.wikidata.org/wiki/Wikidata:WikiProject_Music/Identifiers)
 
 The plugin verifies the provider profile's identity. Artwork comes from that profile, so its accuracy depends on the provider's catalog.
 
-When recording links are insufficient, Genius can also use recent music videos from a unique YouTube channel linked on the MusicBrainz artist record. The Genius song must link the exact same video and list a sole main artist matching the MusicBrainz or local tagged artist name. The plugin reads the channel's public feed and uses Genius for the portrait.
+### Configuration example
+
+These are plugin configuration fields. The artist and provider IDs in the override example are illustrative. Leave `artistOverrides` empty for automatic resolution.
+
+```json
+{
+  "artworkProviders": "genius,deezer",
+  "commonsArtwork": true,
+  "biographyLanguages": ["en", "ja", "pl"],
+  "diagnostics": false,
+  "artistOverrides": [
+    { "mbid": "11111111-2222-4333-8444-555555555555", "deezerId": "12345" }
+  ]
+}
+```
+
+Wikipedia uses the linked Wikidata sitelinks or explicit MusicBrainz article links. The plugin checks the article’s Wikidata item when available and tries the requested languages in order. With an explicit article link alone it requires the returned title to match and rejects disambiguation pages. Wikipedia excerpts carry article and license links. Genius excerpts link to the verified profile.
+
+Optional overrides are local administrator assertions. A validated `deezerId` or `geniusId` supersedes automatic identifiers for that provider on the specified MBID. A `portraitUrl` takes priority over automatic artwork and accepts HTTPS JPG, PNG, or WebP portrait URLs from the supported Genius and Deezer CDNs. Duplicate overrides for a single normalized MBID are rejected. The project ships without artist overrides.
 
 ## Build and test
 
@@ -37,14 +60,14 @@ sha256sum dist/deezer-mbid.ndp
 
 The build produces `dist/deezer-mbid.ndp`, with stable archive timestamps and entry order. Keep the filename so Navidrome registers the agent ID as `deezer-mbid`.
 
-The live smoke test requires Docker, FFmpeg, working outbound access to the APIs below, and a locally available Navidrome image. It starts containers using temporary data directories and a loopback-only random port. All audio fixtures are generated silence. The test exercises catalog lookups from the actual Navidrome Wasm host, so provider availability can affect the result.
+The regression suite uses mocked provider responses and runs without network access. The optional live smoke test requires Docker, FFmpeg, working outbound access to the APIs below, and a locally available Navidrome image. It starts containers using temporary data directories and a loopback-only random port. All audio fixtures are generated silence.
 
 ```sh
 docker pull deluan/navidrome:0.64.2
 python3 scripts/smoke.py --image deluan/navidrome:0.64.2
 ```
 
-Use `python3 scripts/smoke.py --offline` to exercise WebAssembly in Navidrome with a Japanese fixture that has no MBID. This mode uses FFmpeg from the Navidrome image and checks that the plugin returns empty metadata without contacting a provider.
+Use `python3 scripts/smoke.py --offline` to exercise the WebAssembly package, configuration schema, and diagnostics with a Japanese fixture that has no MBID. This mode uses FFmpeg from the Navidrome image and checks that the plugin returns empty metadata without contacting a provider.
 
 ## Install on Navidrome 0.64.2
 
@@ -65,9 +88,25 @@ Navidrome 0.64.2 groups identical artist display names into a single library rec
 
 ## Cache and rate limits
 
-Navidrome’s persistent plugin KV store holds successful responses and confirmed misses. Deezer artwork and top tracks, Genius profiles, and intermediate Genius search and recording results are cached for 24 hours. MusicBrainz relationships are cached for up to seven days, with a shorter lifetime for incomplete records. Temporary errors and quota responses take the retry path so they can be handled by Navidrome’s backoff. A Genius lookup reuses completed requests on retry. Each provider has its own rate limit and cooldown. The plugin’s private storage coordinates request spacing across concurrent WebAssembly calls. The MusicBrainz cadence is limited to one request per second per installation. MusicBrainz applies its IP-based limits across applications sharing the connection. [MusicBrainz API policy](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting)
+The persistent KV store separates identity snapshots, provider results, and Wikipedia articles. Positive identities and articles typically last seven days. Portraits, profiles, and most search intermediates last one day. Confirmed misses in the new paths typically expire after two hours. Verified portraits, profiles, top tracks, and biography entries have a bounded previous-result slot that can serve during transient failures for up to seven additional days. Provider and subject checks still apply before using cached results.
 
-The sandbox uses `musicbrainz.org`, `api.deezer.com`, `api.genius.com` and `www.youtube.com` when Genius is configured, `www.wikidata.org`, `en.wikipedia.org`, and `ja.wikipedia.org`. Navidrome fetches images from the provider CDN. Provider content remains subject to each source’s terms. Wikipedia excerpts link to the source article and the CC BY-SA 4.0 licence.
+Navidrome owns retries. The plugin honors `Retry-After`, persists short per-provider cooldowns, and reuses completed requests. The private WebAssembly storage mount coordinates rate limits and prevents duplicate in-flight MusicBrainz and Wikidata identity loads for the same key. Other concurrent cache misses may still repeat work. The runtime has no independent refresh loop. [MusicBrainz API policy](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting)
+
+Set `diagnostics` to `true` for concise Navidrome info logs with the artist MBID, provider, resolved IDs, cache outcome, request duration, and failure classification. These messages omit credentials, full request URLs, and raw provider errors.
+
+The sandbox uses `musicbrainz.org`, `api.deezer.com`, `api.genius.com` and `www.youtube.com` when Genius is configured, `www.wikidata.org`, `commons.wikimedia.org`, and the selected `*.wikipedia.org` editions. Navidrome downloads artwork from the provider CDN using the URLs returned by the plugin.
+
+### Upgrade from v0.2.5
+
+Back up the active package and Navidrome configuration. Replace the package using the same `deezer-mbid.ndp` filename, rescan or restart Navidrome, and verify that the plugin is enabled. Keep the existing Genius token and provider order. Disable **Use verified Wikimedia Commons portraits** if you prefer the previous artwork sources.
+
+Keep the plugin data directory and Navidrome’s caches. The new MusicBrainz identity keys and shared Wikidata snapshots fill on demand. Prior raw identity records did not distinguish missing identifiers from conflicts, so the new resolver retrieves these relationships afresh. Compatible Deezer, Genius, and intermediate caches remain available. Unexpired Wikipedia entries from older versions are reused when their recorded source matches the requested language and current article. New entries are keyed by identity, language, and article. To verify an upgrade, refresh one artist from the signed-in Navidrome UI.
+
+### Provider and runtime boundaries
+
+- Commons files with an attribution obligation are skipped because Navidrome’s artwork response carries a URL and size only. Commons images influenced by weak category or text matches, album cover art, and unrelated group depictions are not used. [Navidrome metadata API](https://github.com/navidrome/navidrome/blob/v0.64.2/plugins/capabilities/metadata_agent.yaml)
+- Spotify (`P1902`), Apple Music (`P2850`), and Discogs (`P1953`) have structured artist IDs. Spotify requires branding and a link back with artist images, Apple Music’s catalog API requires a signed developer token, and Discogs has item-specific image-use terms. These providers are outside the current image chain. [Spotify artwork policy](https://developer.spotify.com/documentation/web-api/reference/get-an-artist), [Apple Music tokens](https://developer.apple.com/documentation/applemusicapi/generating-developer-tokens), [Discogs API terms](https://support.discogs.com/hc/en-us/articles/360009334593-API-Terms-of-Use)
+- The public YouTube feed is identity evidence. Channel avatars require a separate supported API integration, and video thumbnails often represent a release, video scene, or collaborator. Neither is used as an artist portrait. Official sites provide verified links and are never scraped. [YouTube API access](https://developers.google.com/youtube/data/guides/authentication), [YouTube channel resources](https://developers.google.com/youtube/data/reference/rest/v3/channels)
 
 Plugin code and the linked Navidrome Go PDK are distributed under [GPLv3](LICENSE). Dependency notices are included in the package.
 

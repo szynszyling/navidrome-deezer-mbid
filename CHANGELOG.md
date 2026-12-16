@@ -1,0 +1,28 @@
+# Changelog
+
+## 0.3.0
+
+- Unified MusicBrainz and Wikidata identity resolution. The plugin shares one Wikidata snapshot across fields, follows verified artist redirects, and rejects conflicting identifiers and unrelated backlinks.
+- Added opt-out Wikimedia Commons artwork ahead of the configured profile providers. Eligible files are public domain or CC0. Wikidata-backed files require a sole matching subject in Commons structured data.
+- Added configurable Wikipedia language preferences and preserved the default English → Japanese order. Wikipedia articles retain attribution and license links.
+- Added shorter negative cache lifetimes, temporary recovery from previously verified provider results, per-identity request reservations, and safe optional diagnostics.
+- Added optional MBID-keyed administrator overrides for supported portrait URLs and Deezer or Genius IDs. No overrides are shipped.
+- Added mock regression coverage for ambiguous Japanese artist identities, illustrated portraits, group membership, malformed and expired results, artwork eligibility, and host retries.
+
+The plugin ID, existing Genius configuration, and Genius/Deezer order setting remain compatible. The new manifest adds Commons and language-specific Wikipedia access. The resolver loads new identity data on demand and retains compatible older provider caches. No cache cleanup is required.
+
+## 0.2.5
+
+- Added the fallback that confirms a Genius artist against the exact music video in a MusicBrainz-linked YouTube channel feed.
+
+## 0.2.4
+
+- Extended exact Genius profile URL matching to featured and co-primary song credits.
+
+## 0.2.3
+
+- Added shared recording-video verification and caching of completed searches and song requests across retries. Added Genius biography excerpts. Removed bundled artist-specific metadata exceptions.
+
+## 0.2.0
+
+- Added Genius as a configurable artwork provider with a client access token and verified MusicBrainz/Wikidata relationships.
