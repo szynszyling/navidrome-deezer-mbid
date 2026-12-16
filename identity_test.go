@@ -127,6 +127,59 @@ func TestSharedWikidataRedirectAndPreferredBiography(t *testing.T) {
 	}
 }
 
+func TestGeniusMusicBrainzRelationshipTakesPrecedence(t *testing.T) {
+	const lyn = "7d858977-5361-491c-bacf-8cdeb2ebf7c7"
+	const qid = "Q97031549"
+	const direct = "https://genius.com/artists/Lyn"
+	const other = "https://genius.com/artists/Lyn-inaizumi"
+	for _, tc := range []struct {
+		name  string
+		urls  []string
+		slug  string
+		image string
+	}{
+		{"prefer the direct profile", []string{direct}, "Lyn", fixtureGeniusImage},
+		{"use Wikidata when MusicBrainz has no link", nil, "Lyn-inaizumi", fixtureGeniusImage},
+		{"reject two different direct profiles", []string{direct, other}, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			relationships := []string{wikiRelation(qid)}
+			for _, profileURL := range tc.urls {
+				relationships = append(relationships, relation(profileURL))
+			}
+			fixtures := map[string]string{
+				mbURL(lyn): artistRecord(lyn, "稲泉りん", relationships...),
+				wikidataArtistURL(qid): wikiRecord(qid, `"claims":{"P434":[`+
+					wikiValue(lyn)+`],"P2373":[`+wikiValue("Lyn-inaizumi")+`]}`),
+			}
+			if tc.slug != "" {
+				query := strings.ReplaceAll(strings.ToLower(tc.slug), "-", "+")
+				if tc.slug == "Lyn" {
+					fixtures[geniusAPI+"/search?q=lyn"] = geniusFixtureSearch(geniusFixtureHit(123, "Unrelated-Lyn"))
+					// Genius finds the linked profile under the Japanese
+					// MusicBrainz name when the slug query misses.
+					query = "%E7%A8%B2%E6%B3%89%E3%82%8A%E3%82%93"
+				}
+				fixtures[geniusAPI+"/search?q="+query] = geniusFixtureSearch(
+					geniusFixtureHit(1122924, tc.slug), geniusFixtureHit(123, "Unrelated-Lyn"))
+				fixtures[geniusAPI+"/artists/1122924?text_format=plain"] = geniusFixtureProfile(1122924, tc.slug, tc.image)
+			}
+			a := fixtureAgent(t, fixtures)
+			useGenius(t, a, "genius")
+			result, err := a.GetArtistImages(metadata.ArtistRequest{MBID: lyn, Name: "Lyn"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.image == "" && len(result.Images) == 0 {
+				return
+			}
+			if len(result.Images) != 1 || result.Images[0].URL != tc.image {
+				t.Fatalf("images = %+v, want %q", result.Images, tc.image)
+			}
+		})
+	}
+}
+
 func TestMusicBrainzArtistRedirect(t *testing.T) {
 	a := fixtureAgent(t, map[string]string{
 		mbURL(jpEve): artistRecord(jpEve, "Eve", relation("https://www.deezer.com/artist/19")),

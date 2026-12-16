@@ -208,7 +208,14 @@ func (a *agent) artistLinks(rawMBID string) (links artistLinks, err error) {
 	if len(entity.MBIDs) <= 1 {
 		links.Commons, links.CommonsConflict = mergeIdentifier(links.Commons, links.CommonsConflict, entity.Images)
 		links.Deezer, links.DeezerConflict = mergeIdentifier(links.Deezer, links.DeezerConflict, entity.Deezer)
-		links.Genius = links.Genius.merge(entity.Genius)
+		// A Genius profile linked directly to this MBID is more specific
+		// than a claim on the linked Wikidata item. Keep the whole direct
+		// reference so a Wikidata ID cannot steer an exact MusicBrainz slug.
+		if links.Genius == (geniusReference{}) {
+			links.Genius = entity.Genius
+		} else if links.Genius.merge(entity.Genius).Conflict && !links.Genius.Conflict {
+			a.trace("provider=Genius outcome=ignored reason=musicbrainz_link_takes_precedence source=Wikidata")
+		}
 		links.YouTube, links.YouTubeConflict = mergeIdentifier(links.YouTube, links.YouTubeConflict, entity.Channels)
 		links.Official, links.OfficialConflict = mergeIdentifier(links.Official, links.OfficialConflict, entity.Official)
 	}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Prefer the Genius profile linked directly to an artist’s MusicBrainz record when Wikidata supplies a different profile. The plugin still verifies the exact linked Genius profile. Existing identity caches remain compatible.
+
 ## 0.3.0
 
 - Unified MusicBrainz and Wikidata identity resolution. The plugin shares one Wikidata snapshot across fields, follows verified artist redirects, and rejects conflicting identifiers and unrelated backlinks.
