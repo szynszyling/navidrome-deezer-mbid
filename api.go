@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	userAgent = "deezer-mbid/0.1.0 (Navidrome metadata plugin)"
+	userAgent = "deezer-mbid/0.1.0 ( https://github.com/szynszyling/navidrome-deezer-mbid )"
 	day       = 24 * time.Hour
 )
 

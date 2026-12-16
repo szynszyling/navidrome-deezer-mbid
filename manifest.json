@@ -3,6 +3,7 @@
   "author": "deezer-mbid contributors",
   "version": "0.1.0",
   "description": "Artist artwork and metadata resolved by MusicBrainz Artist ID.",
+  "website": "https://github.com/szynszyling/navidrome-deezer-mbid",
   "permissions": {
     "http": {
       "reason": "Look up artist relationships, Deezer metadata and linked Wikipedia biographies",
