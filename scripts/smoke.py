@@ -130,6 +130,9 @@ def smoke(root, image, package, offline=False):
         print(cli("--version").strip(), flush=True)
         cli("plugin", "validate", "/data/plugins/deezer-mbid.ndp")
         cli("plugin", "rescan")
+        if offline:
+            config = json.dumps({"biographyLanguages": ["en", "ja", "pl"], "diagnostics": True})
+            cli("plugin", "edit", "deezer-mbid", "--config", config)
         cli("plugin", "enable", "deezer-mbid")
         # CLI updates the isolated database. Boot again to load the enabled plugin.
         run("docker", "stop", name)
@@ -144,6 +147,7 @@ def smoke(root, image, package, offline=False):
             assert any('msg="Plugin call succeeded"' in line and "function=nd_get_artist_biography" in line
                        for line in calls), "The WASM biography function did not complete"
             assert all('msg="HTTP request"' not in line for line in calls), "Untagged artist reached a provider"
+            assert any("reason=missing_or_unverified_mbid" in line for line in calls), "Plugin diagnostics did not reach Navidrome"
             print("The plugin ran under Navidrome and declined a Japanese artist without an MBID before any HTTP request.", flush=True)
             return
         print("Scanner preserved the MBIDs of both fixture records and kept the untagged artist.", flush=True)

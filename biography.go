@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -41,6 +43,16 @@ func (a *agent) wikipediaBiography(links artistLinks) (string, error) {
 		digest := sha256.Sum256([]byte(links.MBID + "\n" + links.Wikidata + "\n" + title))
 		key := fmt.Sprintf("bio:article:%s:%x", lang, digest)
 		text, err := cacheWithPrevious(a, key, func() (string, time.Duration, error) {
+			// Old entries share a key across languages. Reuse an unexpired entry
+			// only if its source is the exact current article in this language.
+			if links.Wikidata != "" {
+				var legacy string
+				old, found, _ := a.get("v1:bio:" + links.Wikidata)
+				source := fmt.Sprintf("href=%q>Wikipedia excerpt", wikipediaArticleURL(lang, title))
+				if found && json.Unmarshal(old, &legacy) == nil && strings.Contains(legacy, source) {
+					return legacy, 0, nil
+				}
+			}
 			bio, err := a.wikipediaIntro(lang, title, links.Wikidata)
 			if bio == "" {
 				return "", negativeTTL, err
@@ -55,4 +67,8 @@ func (a *agent) wikipediaBiography(links artistLinks) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+func wikipediaArticleURL(lang, title string) string {
+	return "https://" + lang + ".wikipedia.org/wiki/" + url.PathEscape(strings.ReplaceAll(title, " ", "_"))
 }

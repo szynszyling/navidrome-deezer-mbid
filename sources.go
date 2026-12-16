@@ -334,7 +334,7 @@ func (a *agent) wikipediaIntro(lang, title, qid string) (string, error) {
 			sameSubject = strings.ReplaceAll(page.Title, "_", " ") == strings.ReplaceAll(title, "_", " ")
 		}
 		if sameSubject && !disambiguation && page.Title != "" && extract != "" {
-			source := site + "/wiki/" + url.PathEscape(strings.ReplaceAll(page.Title, " ", "_"))
+			source := wikipediaArticleURL(lang, page.Title)
 			return fmt.Sprintf(`%s <a href=%q>Wikipedia excerpt</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>)`, html.EscapeString(extract), source), nil
 		}
 	}
