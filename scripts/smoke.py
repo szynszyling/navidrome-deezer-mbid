@@ -13,6 +13,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 JAPANESE_EVE = "66bdd1c9-d1c5-40b7-a487-5061fffbd87d"
@@ -84,10 +85,13 @@ def smoke(root, image, package):
     def cli(*args):
         return run("docker", "exec", name, "/app/navidrome", *args)
 
-    def json_request(path, body=None):
+    def json_request(path, body=None, token=None):
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["X-ND-Authorization"] = f"Bearer {token}"
         req = urllib.request.Request(
             base + path, data=None if body is None else json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
+            headers=headers,
         )
         with urllib.request.urlopen(req, timeout=10) as response:
             payload = response.read()
@@ -134,8 +138,11 @@ def smoke(root, image, package):
                 return None
             return wait_for(check, f"artwork, link and bio for Deezer artist {deezer_id}")
 
-        japanese = verify_eve(JAPANESE_EVE, 69128312)
-        american = verify_eve(AMERICAN_EVE, 837)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            japanese_future = pool.submit(verify_eve, JAPANESE_EVE, 69128312)
+            american_future = pool.submit(verify_eve, AMERICAN_EVE, 837)
+            japanese = japanese_future.result()
+            american = american_future.result()
         with sqlite3.connect(f"file:{data / 'navidrome.db'}?mode=ro", uri=True) as db:
             pictures = dict(db.execute(
                 "SELECT mbz_artist_id, large_image_url FROM artist WHERE mbz_artist_id IN (?, ?)",
@@ -150,6 +157,20 @@ def smoke(root, image, package):
             assert cover.headers.get_content_type().startswith("image/")
             assert len(cover.read()) > 1024
         print("Both Eve profiles resolved to distinct Deezer images and biographies.", flush=True)
+
+        # Seed the scratch database to simulate artwork and metadata cached by the old agent.
+        with sqlite3.connect(data / "navidrome.db") as db:
+            db.execute(
+                "UPDATE artist SET biography=?, external_url=?, large_image_url=? WHERE id=?",
+                ("Stale biography test marker", "https://www.deezer.com/artist/837",
+                 pictures[AMERICAN_EVE], artists[JAPANESE_EVE]),
+            )
+        assert info(artists[JAPANESE_EVE])["biography"] == "Stale biography test marker"
+        token = json_request("/auth/login", {"username": "smoke", "password": password})["token"]
+        json_request(f"/api/metadata/ar/{artists[JAPANESE_EVE]}/refresh", {}, token=token)
+        refreshed = verify_eve(JAPANESE_EVE, 69128312)
+        assert "Japanese" in refreshed["biography"]
+        print("The authenticated metadata refresh replaced a stale artist biography and link.", flush=True)
 
         untagged = info(artists["Smoke Artist Without MBID"])
         assert all(not untagged.get(key) for key in ("musicBrainzId", "lastFmUrl", "biography"))

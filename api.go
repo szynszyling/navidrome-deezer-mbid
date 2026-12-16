@@ -56,16 +56,24 @@ func retryAfter(raw string) time.Duration {
 	return time.Minute
 }
 
-func (a *agent) fetch(s service, endpoint string, result any) (bool, error) {
+func (a *agent) cooldownRemaining(s service) time.Duration {
 	cooldown, ok, _ := a.get("cooldown:" + s.name)
-	if ok {
-		ms, _ := strconv.ParseInt(string(cooldown), 10, 64)
-		if delay := time.Until(time.UnixMilli(ms)); delay > 0 {
-			return false, retryLater(s.name, delay)
-		}
+	if !ok {
+		return 0
+	}
+	ms, _ := strconv.ParseInt(string(cooldown), 10, 64)
+	return time.Until(time.UnixMilli(ms))
+}
+
+func (a *agent) fetch(s service, endpoint string, result any) (bool, error) {
+	if delay := a.cooldownRemaining(s); delay > 0 {
+		return false, retryLater(s.name, delay)
 	}
 	if err := a.admit(s); err != nil {
 		return false, err
+	}
+	if delay := a.cooldownRemaining(s); delay > 0 {
+		return false, retryLater(s.name, delay)
 	}
 	resp, err := a.send(host.HTTPRequest{
 		Method: "GET", URL: endpoint,

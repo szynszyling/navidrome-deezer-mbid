@@ -189,6 +189,25 @@ func TestAtomicRequestAdmission(t *testing.T) {
 	}
 }
 
+func TestLocalRequestContentionWaitsForAnotherSlot(t *testing.T) {
+	dir := t.TempDir()
+	start := time.Unix(0, 100*int64(musicBrainz.interval))
+	current := start
+	now := func() time.Time { return current }
+	if err := reserveSlot(dir, musicBrainz, now); err != nil {
+		t.Fatal(err)
+	}
+	err := waitForSlot(dir, musicBrainz, now, func(delay time.Duration) {
+		current = current.Add(delay)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := current.Sub(start); elapsed < 2*musicBrainz.interval || elapsed > 6*time.Second {
+		t.Fatalf("admitted a second request after %s", elapsed)
+	}
+}
+
 func TestBiographyFollowsWikidataAndSkipsMismatchedArticles(t *testing.T) {
 	a := fixtureAgent(t, map[string]string{
 		mbURL(jpEve): mbRecord(jpEve, `{"type":"wikidata","target-type":"url","url":{"resource":"https://www.wikidata.org/wiki/Q29855173"}}`),

@@ -10,9 +10,29 @@ import (
 	"github.com/navidrome/navidrome/plugins/pdk/go/host"
 )
 
+var errSlotBusy = errors.New("request slot occupied")
+
 func reserveRequest(s service) error {
 	dir := filepath.Join(host.StorageGetStoragePath(), s.name)
-	return reserveSlot(dir, s, time.Now)
+	return waitForSlot(dir, s, time.Now, time.Sleep)
+}
+
+// Brief contention is routine when Navidrome loads several artists together.
+// Wait for capacity before asking the host to back off the whole agent.
+func waitForSlot(dir string, s service, now func() time.Time, sleep func(time.Duration)) error {
+	deadline := now().Add(6 * time.Second)
+	pollEvery := min(s.interval/4, 250*time.Millisecond)
+	for {
+		err := reserveSlot(dir, s, now)
+		if !errors.Is(err, errSlotBusy) {
+			return err
+		}
+		remaining := deadline.Sub(now())
+		if remaining <= 0 {
+			return retryLater(s.name, s.interval)
+		}
+		sleep(min(pollEvery, remaining))
+	}
 }
 
 // Each plugin call gets its own WASM instance. Atomic mkdir on the shared mount
@@ -26,14 +46,14 @@ func reserveSlot(dir string, s service, now func() time.Time) error {
 	path := filepath.Join(dir, strconv.FormatInt(slot, 10))
 	if err := os.Mkdir(path, 0700); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return retryLater(s.name, s.interval)
+			return errSlotBusy
 		}
 		return retryLater(s.name, time.Minute)
 	}
 	previous := filepath.Join(dir, strconv.FormatInt(slot-1, 10))
 	if _, err := os.Stat(previous); err == nil {
 		_ = os.Remove(path)
-		return retryLater(s.name, s.interval)
+		return errSlotBusy
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return retryLater(s.name, time.Minute)
 	}
@@ -46,7 +66,7 @@ func reserveSlot(dir string, s service, now func() time.Time) error {
 		}
 	}
 	if now().UnixNano()/int64(s.interval) != slot {
-		return retryLater(s.name, s.interval)
+		return errSlotBusy
 	}
 	return nil
 }
