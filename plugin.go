@@ -86,7 +86,7 @@ func (a *agent) GetArtistImages(req metadata.ArtistRequest) (*metadata.ArtistIma
 			return result, nil
 		}
 	}
-	var permanentErr error
+	var permanentErr, deferredErr error
 	for _, provider := range a.artworkProviders() {
 		var images []metadata.ImageInfo
 		var providerErr error
@@ -112,10 +112,19 @@ func (a *agent) GetArtistImages(req metadata.ArtistRequest) (*metadata.ArtistIma
 				permanentErr = providerErr
 				continue
 			}
+			if lookupOutcome(providerErr) == "local_rate_limit" {
+				// A later configured provider can still supply an independently
+				// verified image. Preserve the retry if none does.
+				deferredErr = providerErr
+				continue
+			}
 			// A temporary failure is not a confirmed miss. Keep the preferred
 			// provider eligible on Navidrome's next attempt.
 			return result, providerErr
 		}
+	}
+	if deferredErr != nil {
+		return result, deferredErr
 	}
 	if commonsErr != nil {
 		return result, commonsErr

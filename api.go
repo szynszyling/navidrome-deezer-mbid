@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	userAgent   = "deezer-mbid/0.3.3 ( https://github.com/szynszyling/navidrome-deezer-mbid )"
+	userAgent   = "deezer-mbid/0.3.4 ( https://github.com/szynszyling/navidrome-deezer-mbid )"
 	day         = 24 * time.Hour
 	negativeTTL = 2 * time.Hour
 )
@@ -89,7 +89,7 @@ func (a *agent) fetchJSON(s service, endpoint, token string, result any) (bool, 
 }
 
 func (a *agent) fetchResponse(s service, endpoint, token, format string, decode func([]byte) error) (found bool, failure error) {
-	start := time.Now()
+	start := time.Now().Round(0)
 	var status int32
 	if a.diagnostics {
 		defer func() {

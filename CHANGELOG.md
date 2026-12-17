@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.4
+
+- Detect when the Navidrome WebAssembly runtime returns immediately from a timed wait. Keep request spacing and return control to the host without polling against a simulated clock.
+- During local rate-limit contention, let a later configured artwork provider return an independently verified portrait. Keep the retry when no verified fallback is available.
+
 ## 0.3.3
 
 - Reuse already verified Genius recording and channel matches when selecting biographies. English-first configurations can use these profiles before secondary Wikipedia languages without starting a new discovery lookup.

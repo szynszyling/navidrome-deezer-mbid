@@ -13,7 +13,7 @@ Each lookup starts with the artist MBID Navidrome supplies. Missing, invalid, or
 
 ## Artwork providers
 
-Open **Plugins → Deezer MBID → Configure** in Navidrome. Commons is independently switchable and takes precedence when enabled. The default profile-provider order is **Genius, then Deezer**. An existing single-provider configuration keeps using only that provider until Commons is explicitly enabled. Genius requires a client access token. A temporary failure in the chosen profile provider requests a Navidrome retry, while a confirmed absence or permanent credential rejection allows the next verified profile.
+Open **Plugins → Deezer MBID → Configure** in Navidrome. Commons is independently switchable and takes precedence when enabled. The default profile-provider order is **Genius, then Deezer**. An existing single-provider configuration keeps using only that provider until Commons is explicitly enabled. Genius requires a client access token. A confirmed absence, permanent credential rejection, or local rate-limit contention lets the next configured provider supply independently verified artwork. A local stall requests a Navidrome retry if no verified fallback is available. Remote throttling still honors the provider’s retry interval.
 
 Generate a client access token in your Genius account and enter it in the plugin's **Genius client access token** field. Navidrome stores the token with the plugin configuration. Keep it out of issue reports and configuration exports. [Genius API clients](https://genius.com/api-clients)
 

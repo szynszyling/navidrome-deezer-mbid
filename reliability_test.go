@@ -124,6 +124,44 @@ func TestPermanentGeniusFailureLetsDeezerResolve(t *testing.T) {
 	}
 }
 
+func TestLocalGeniusContentionUsesOnlyVerifiedArtworkFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name, providers, reason, deezerPortrait string
+		wantPortrait                            bool
+	}{
+		{"verified Deezer fallback", "genius,deezer", "local_rate_limit", "eve", true},
+		{"unsuitable fallback preserves retry", "genius,deezer", "local_rate_limit", "0000", false},
+		{"disabled fallback preserves retry", "genius", "local_rate_limit", "", false},
+		{"provider cooldown preserves priority", "genius,deezer", "provider_throttled", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixtures := map[string]string{
+				mbURL(jpEve): artistRecord(jpEve, "Eve", relation("https://api.genius.com/artists/123"), relation("https://deezer.com/artist/19")),
+			}
+			if tc.deezerPortrait != "" {
+				fixtures[deezerEndpoint+"19"] = deezerPortraitFixture("19", tc.deezerPortrait)
+			}
+			a := fixtureAgent(t, fixtures)
+			useGenius(t, a, tc.providers)
+			failure := &lookupError{provider: genius.name, reason: tc.reason, delay: time.Second}
+			a.admit = func(s service) error {
+				if s == genius {
+					return failure
+				}
+				return nil
+			}
+			got, err := a.GetArtistImages(metadata.ArtistRequest{MBID: jpEve})
+			if tc.wantPortrait {
+				if err != nil || len(got.Images) != 1 || !strings.Contains(got.Images[0].URL, "/eve/") {
+					t.Fatalf("verified fallback = %+v, %v", got, err)
+				}
+			} else if err != failure || len(got.Images) != 0 {
+				t.Fatalf("expected Genius retry, got %+v, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestSharedIdentityCacheRechecksAfterReservation(t *testing.T) {
 	a := fixtureAgent(t, nil)
 	claimed, released := false, false

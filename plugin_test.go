@@ -208,6 +208,25 @@ func TestLocalRequestContentionWaitsForAnotherSlot(t *testing.T) {
 	}
 }
 
+func TestLocalRequestContentionYieldsWhenWASISleepIsImmediate(t *testing.T) {
+	dir := t.TempDir()
+	current := time.Unix(100, 0)
+	now := func() time.Time { return current }
+	if err := reserveSlot(dir, genius, now); err != nil {
+		t.Fatal(err)
+	}
+	sleeps := 0
+	err := waitForSlot(dir, genius, now, func(time.Duration) {
+		sleeps++
+		if sleeps > 1 {
+			t.Fatal("limiter kept polling when the host could not sleep")
+		}
+	})
+	if lookupOutcome(err) != "local_rate_limit" || sleeps != 1 {
+		t.Fatalf("sleep calls = %d, outcome = %v", sleeps, err)
+	}
+}
+
 func TestBiographyFollowsWikidataAndSkipsMismatchedArticles(t *testing.T) {
 	a := fixtureAgent(t, map[string]string{
 		mbURL(jpEve):                   mbRecord(jpEve, `{"type":"wikidata","target-type":"url","url":{"resource":"https://www.wikidata.org/wiki/Q29855173"}}`),

@@ -44,21 +44,28 @@ func claimIdentity(key string) (func(), error) {
 	return release, nil
 }
 
-// Brief contention is routine when Navidrome loads several artists together.
-// Wait for capacity before asking the host to back off the whole agent.
+// The provider slots use wall time. Some Navidrome versions also expose a
+// synthetic monotonic clock and an immediate WASI sleep, so measure the wait
+// against wall time and yield to the host when a sleep has no effect.
 func waitForSlot(dir string, s service, now func() time.Time, sleep func(time.Duration)) error {
-	deadline := now().Add(6 * time.Second)
+	deadline := now().Round(0).Add(6 * time.Second)
 	pollEvery := min(s.interval/4, 250*time.Millisecond)
+	busy := &lookupError{provider: s.name, reason: "local_rate_limit", delay: 2 * s.interval}
 	for {
 		err := reserveSlot(dir, s, now)
 		if !errors.Is(err, errSlotBusy) {
 			return err
 		}
-		remaining := deadline.Sub(now())
+		before := now().Round(0)
+		remaining := deadline.Sub(before)
 		if remaining <= 0 {
-			return &lookupError{provider: s.name, reason: "local_rate_limit", delay: s.interval}
+			return busy
 		}
-		sleep(min(pollEvery, remaining))
+		delay := min(pollEvery, remaining)
+		sleep(delay)
+		if now().Round(0).Sub(before) < delay/2 {
+			return busy
+		}
 	}
 }
 
