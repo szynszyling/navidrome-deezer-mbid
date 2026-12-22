@@ -75,7 +75,7 @@ func (a *agent) musicBrainzLinks(rawMBID string) (artistLinks, error) {
 			return artistLinks{}, negativeTTL, err
 		}
 		if normalizedMBID(record.ID) != resolved || record.Relations == nil {
-			return artistLinks{}, 0, retryLater(musicBrainz.name, time.Minute)
+			return artistLinks{}, 0, invalidResponse(musicBrainz)
 		}
 		var deezerIDs, wikiIDs, channels, websites, images []string
 		wikipedia := make(map[string][]string)
@@ -143,6 +143,7 @@ func (a *agent) musicBrainzLinks(rawMBID string) (artistLinks, error) {
 func (a *agent) fetchMusicBrainzArtist(id string) (musicBrainzArtist, string, bool, error) {
 	// Cache the target separately so an alias lookup can resume if the host rate
 	// limiter defers the second request.
+	invalidRedirect := &lookupError{provider: musicBrainz.name, reason: "invalid_redirect", delay: time.Minute}
 	seen := []string{id}
 	for len(seen) <= 3 {
 		record, err := cacheValue(a, "mb:redirect-step:"+id, func() (musicBrainzArtistStep, time.Duration, error) {
@@ -154,7 +155,7 @@ func (a *agent) fetchMusicBrainzArtist(id string) (musicBrainzArtist, string, bo
 				base, _ := url.Parse(endpoint)
 				target, parseErr := base.Parse(string(redirect))
 				if parseErr != nil || target.Scheme != "https" || target.Host != "musicbrainz.org" || target.User != nil {
-					return musicBrainzArtistStep{}, 0, retryLater(musicBrainz.name, time.Minute)
+					return musicBrainzArtistStep{}, 0, invalidRedirect
 				}
 				prefix := "/ws/2/artist/"
 				if strings.HasPrefix(target.Path, "/artist/") {
@@ -164,13 +165,13 @@ func (a *agent) fetchMusicBrainzArtist(id string) (musicBrainzArtist, string, bo
 				if next := normalizedMBID(raw); ok && next != "" {
 					return musicBrainzArtistStep{Target: next}, day, nil
 				}
-				return musicBrainzArtistStep{}, 0, retryLater(musicBrainz.name, time.Minute)
+				return musicBrainzArtistStep{}, 0, invalidRedirect
 			}
 			if err != nil || !found {
 				return musicBrainzArtistStep{}, 0, err
 			}
 			if data.Relations == nil || normalizedMBID(data.ID) != id {
-				return musicBrainzArtistStep{}, 0, retryLater(musicBrainz.name, time.Minute)
+				return musicBrainzArtistStep{}, 0, invalidResponse(musicBrainz)
 			}
 			return musicBrainzArtistStep{Artist: &data}, 0, nil
 		})
@@ -189,7 +190,7 @@ func (a *agent) fetchMusicBrainzArtist(id string) (musicBrainzArtist, string, bo
 		id = record.Target
 		seen = append(seen, id)
 	}
-	return musicBrainzArtist{}, "", false, retryLater(musicBrainz.name, time.Minute)
+	return musicBrainzArtist{}, "", false, invalidRedirect
 }
 
 type musicBrainzArtistStep struct {
@@ -230,7 +231,7 @@ func (a *agent) deezerImages(id string) ([]metadata.ImageInfo, error) {
 			return nil, negativeTTL, a.handleDeezerError(profile.Error)
 		}
 		if strconv.FormatUint(profile.ID, 10) != id {
-			return nil, 0, retryLater(deezer.name, time.Minute)
+			return nil, 0, invalidResponse(deezer)
 		}
 		var images []metadata.ImageInfo
 		for _, candidate := range []metadata.ImageInfo{
@@ -242,7 +243,7 @@ func (a *agent) deezerImages(id string) ([]metadata.ImageInfo, error) {
 			}
 		}
 		if len(images) == 0 {
-			a.trace("provider=Deezer outcome=rejected reason=no_suitable_portrait")
+			a.trace("The verified Deezer profile has no suitable portrait.")
 			return nil, negativeTTL, nil
 		}
 		return images, day, nil
@@ -285,7 +286,7 @@ func (a *agent) deezerTopSongs(id string) ([]deezerTrack, error) {
 			return nil, negativeTTL, a.handleDeezerError(response.Error)
 		}
 		if response.Data == nil {
-			return nil, 0, retryLater(deezer.name, time.Minute)
+			return nil, 0, invalidResponse(deezer)
 		}
 		seen := map[uint64]bool{}
 		var tracks []deezerTrack
@@ -325,7 +326,7 @@ func (a *agent) wikipediaIntro(lang, title, qid string) (string, error) {
 		return "", err
 	}
 	if response.Query == nil {
-		return "", retryLater(wikipedia.name, time.Minute)
+		return "", invalidResponse(wiki)
 	}
 	for _, page := range response.Query.Pages {
 		_, disambiguation := page.Props["disambiguation"]

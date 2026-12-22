@@ -62,7 +62,7 @@ func (a *agent) recordingVideos(mbid string) ([]recordingVideos, error) {
 			return nil, negativeTTL, err
 		}
 		if response.Recordings == nil {
-			return nil, 0, retryLater(musicBrainz.name, time.Minute)
+			return nil, 0, invalidResponse(musicBrainz)
 		}
 		var eligible []recordingVideos
 		for _, recording := range response.Recordings {
@@ -198,7 +198,7 @@ func (a *agent) geniusSongCredit(id uint64, token string) (geniusRecordingCredit
 		}
 		song := response.Response.Song
 		if song.ID != id {
-			return geniusRecordingCredit{}, 0, retryLater(genius.name, time.Minute)
+			return geniusRecordingCredit{}, 0, invalidResponse(genius)
 		}
 		if song.Primary.ID == 0 || len(song.Artists) != 1 || song.Artists[0].ID != song.Primary.ID {
 			return geniusRecordingCredit{}, negativeTTL, nil

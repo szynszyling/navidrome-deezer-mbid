@@ -63,7 +63,7 @@ func (a *agent) wikipediaBiography(links artistLinks, languages []string) (strin
 		}, func(bio string) bool { return bio != "" })
 		if err != nil || text != "" {
 			if text != "" {
-				a.trace("source=Wikipedia language=%s outcome=selected", lang)
+				a.trace("Selected a Wikipedia biography (language: %s).", lang)
 			}
 			return text, err
 		}
@@ -88,7 +88,7 @@ func (a *agent) artistBiography(links artistLinks, displayName string) (string, 
 		if len(words) > 25 {
 			excerpt += "…"
 		}
-		a.trace("source=Genius outcome=selected")
+		a.trace("Selected a biography excerpt from Genius.")
 		return fmt.Sprintf(`%s <a href=%q>Genius artist profile</a>`, html.EscapeString(excerpt), profile.URL), err
 	}
 	if (err != nil && !permanentFailure(err)) || len(wikipediaFirst) == len(languages) {

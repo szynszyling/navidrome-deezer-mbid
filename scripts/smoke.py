@@ -147,7 +147,7 @@ def smoke(root, image, package, offline=False):
             assert any('msg="Plugin call succeeded"' in line and "function=nd_get_artist_biography" in line
                        for line in calls), "The WASM biography function did not complete"
             assert all('msg="HTTP request"' not in line for line in calls), "Untagged artist reached a provider"
-            assert any("reason=missing_or_unverified_mbid" in line for line in calls), "Plugin diagnostics did not reach Navidrome"
+            assert any("Navidrome supplied no MusicBrainz artist ID" in line for line in calls), "Plugin diagnostics did not reach Navidrome"
             print("The plugin ran under Navidrome and declined a Japanese artist without an MBID before any HTTP request.", flush=True)
             return
         print("Scanner preserved the MBIDs of both fixture records and kept the untagged artist.", flush=True)

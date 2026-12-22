@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.5
+
+- Explain provider failures, skipped matches, cache use, and fallback choices in plain language. Navidrome still receives retry hints for temporary failures.
+- Put installation first in the README and add a troubleshooting guide with examples from the plugin logs.
+
 ## 0.3.4
 
 - Detect when the Navidrome WebAssembly runtime returns immediately from a timed wait. Keep request spacing and return control to the host without polling against a simulated clock.

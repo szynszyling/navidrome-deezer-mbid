@@ -2,7 +2,7 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	userAgent   = "deezer-mbid/0.3.4 ( https://github.com/szynszyling/navidrome-deezer-mbid )"
+	userAgent   = "deezer-mbid/0.3.5 ( https://github.com/szynszyling/navidrome-deezer-mbid )"
 	day         = 24 * time.Hour
 	negativeTTL = 2 * time.Hour
 )
@@ -47,6 +47,10 @@ type agent struct {
 
 func retryLater(serviceName string, delay time.Duration) error {
 	return &lookupError{provider: serviceName, reason: "unavailable", delay: delay}
+}
+
+func invalidResponse(s service) error {
+	return &lookupError{provider: s.name, reason: "invalid_response", delay: time.Minute}
 }
 
 func (a *agent) cooldown(s service, delay time.Duration) error {
@@ -93,11 +97,22 @@ func (a *agent) fetchResponse(s service, endpoint, token, format string, decode 
 	var status int32
 	if a.diagnostics {
 		defer func() {
-			outcome := lookupOutcome(failure)
-			if failure == nil && !found {
-				outcome = "missing"
+			duration := time.Since(start).Milliseconds()
+			var redirect musicBrainzRedirect
+			switch {
+			case errors.As(failure, &redirect):
+				a.trace("MusicBrainz redirected the artist lookup (HTTP %d, %d ms).", status, duration)
+			case failure != nil && status != 0:
+				a.trace("%s HTTP %d, %d ms.", lookupMessage(failure), status, duration)
+			case lookupOutcome(failure) == "network":
+				a.trace("%s The request took %d ms.", lookupMessage(failure), duration)
+			case failure != nil:
+				a.trace("%s", lookupMessage(failure))
+			case found:
+				a.trace("%s returned a response (HTTP %d, %d ms).", s.name, status, duration)
+			default:
+				a.trace("%s found no result (HTTP %d, %d ms).", s.name, status, duration)
 			}
-			a.trace("provider=%q status=%d duration_ms=%d outcome=%s", s.name, status, time.Since(start).Milliseconds(), outcome)
 		}()
 	}
 	if delay := a.cooldownRemaining(s); delay > 0 {
@@ -113,7 +128,7 @@ func (a *agent) fetchResponse(s service, endpoint, token, format string, decode 
 	if token != "" {
 		u := trustedURL(endpoint)
 		if u == nil || u.Scheme != "https" || u.Host != "api.genius.com" || s != genius {
-			return false, fmt.Errorf("invalid Genius API endpoint")
+			return false, errors.New("the Genius request was blocked because its API address is invalid")
 		}
 		headers["Authorization"] = "Bearer " + token
 	}

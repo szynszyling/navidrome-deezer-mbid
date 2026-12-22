@@ -73,7 +73,7 @@ func waitForSlot(dir string, s service, now func() time.Time, sleep func(time.Du
 // admits one call per slot, and skipping adjacent slots enforces spacing at slot boundaries. A cancelled call can only occupy its own slot.
 func reserveSlot(dir string, s service, now func() time.Time) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return retryLater(s.name, time.Minute)
+		return &lookupError{provider: s.name, reason: "local_storage", delay: time.Minute}
 	}
 	current := now()
 	slot := current.UnixNano() / int64(s.interval)
@@ -82,14 +82,14 @@ func reserveSlot(dir string, s service, now func() time.Time) error {
 		if errors.Is(err, os.ErrExist) {
 			return errSlotBusy
 		}
-		return retryLater(s.name, time.Minute)
+		return &lookupError{provider: s.name, reason: "local_storage", delay: time.Minute}
 	}
 	previous := filepath.Join(dir, strconv.FormatInt(slot-1, 10))
 	if _, err := os.Stat(previous); err == nil {
 		_ = os.Remove(path)
 		return errSlotBusy
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return retryLater(s.name, time.Minute)
+		return &lookupError{provider: s.name, reason: "local_storage", delay: time.Minute}
 	}
 	if entries, err := os.ReadDir(dir); err == nil {
 		for _, entry := range entries {

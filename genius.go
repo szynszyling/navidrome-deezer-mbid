@@ -100,7 +100,11 @@ type geniusMeta struct {
 func (a *agent) geniusProfileForArtist(links artistLinks, displayName string) (geniusProfile, error) {
 	token := a.geniusToken()
 	ref := links.Genius
-	if token == "" || ref.Conflict || !slices.Contains(a.artworkProviders(), "genius") {
+	if ref.Conflict || !slices.Contains(a.artworkProviders(), "genius") {
+		return geniusProfile{}, nil
+	}
+	if token == "" {
+		a.trace("Skipped Genius because no client access token is configured.")
 		return geniusProfile{}, nil
 	}
 	if ref != (geniusReference{}) {
@@ -110,7 +114,7 @@ func (a *agent) geniusProfileForArtist(links artistLinks, displayName string) (g
 		}
 		// An unresolvable Wikidata slug can be obsolete. Only independent
 		// recording or channel evidence may identify another profile.
-		a.trace("provider=Genius outcome=unresolved reason=supplemental_slug_unverified")
+		a.trace("Could not verify the Genius profile listed on Wikidata. Checking linked videos for another match.")
 	}
 	ref, err := a.geniusFromVideoEvidence(links, displayName, token)
 	if err != nil {
@@ -165,6 +169,9 @@ func (a *agent) geniusProfileForReference(ref geniusReference, canonicalName, to
 		if id == "" {
 			var err error
 			id, err = a.geniusIDBySlug(ref.Slug, canonicalName, token)
+			if id == "" && err == nil {
+				a.trace("Could not verify the linked Genius profile (%s) from the song credits.", ref.Slug)
+			}
 			if id == "" || err != nil {
 				return geniusProfile{}, negativeTTL, err
 			}
@@ -184,25 +191,25 @@ func (a *agent) geniusProfileForReference(ref geniusReference, canonicalName, to
 		}
 		artist := profile.Response.Artist
 		if strconv.FormatUint(artist.ID, 10) != id {
-			return geniusProfile{}, 0, retryLater(genius.name, time.Minute)
+			return geniusProfile{}, 0, invalidResponse(genius)
 		}
 		u := trustedURL(artist.URL)
 		if u == nil || u.Scheme != "https" {
-			a.trace("provider=Genius outcome=rejected reason=invalid_profile_url")
+			a.trace("Skipped Genius because it returned an invalid artist profile address.")
 			return geniusProfile{}, negativeTTL, nil
 		}
 		slug := geniusRelationship(u).Slug
 		if slug == "" || (ref.Slug != "" && slug != ref.Slug) {
-			a.trace("provider=Genius outcome=rejected reason=profile_slug_mismatch")
+			a.trace("Skipped Genius because the returned profile address did not match the linked artist profile.")
 			return geniusProfile{}, negativeTTL, nil
 		}
 		result := geniusProfile{URL: "https://genius.com" + u.EscapedPath(), Biography: strings.TrimSpace(artist.Description.Plain)}
-		a.trace("provider=Genius id=%s slug=%s outcome=profile_verified", id, slug)
+		a.trace("Verified Genius artist %s (%s).", id, slug)
 		image := portraitURL(artist.Image)
 		if image != nil && allowedGeniusImage(image) {
 			result.Image = artist.Image
 		} else {
-			a.trace("provider=Genius outcome=rejected reason=no_suitable_portrait")
+			a.trace("The verified Genius profile has no suitable portrait.")
 		}
 		return result, day, nil
 	}, func(profile geniusProfile) bool { return profile.URL != "" })
@@ -282,7 +289,7 @@ func (a *agent) geniusSearch(term, token string) ([]geniusHit, error) {
 			return nil, 0, a.geniusAPIError(search.Meta.Status)
 		}
 		if search.Response.Hits == nil {
-			return nil, 0, retryLater(genius.name, time.Minute)
+			return nil, 0, invalidResponse(genius)
 		}
 		if len(search.Response.Hits) == 0 {
 			return nil, negativeTTL, nil
@@ -292,11 +299,16 @@ func (a *agent) geniusSearch(term, token string) ([]geniusHit, error) {
 }
 
 func (a *agent) geniusAPIError(status int) error {
+	a.trace("Genius reported API status %d.", status)
 	switch status {
 	case 401, 403:
 		return &lookupError{provider: genius.name, reason: "authorization"}
-	default:
+	case 429:
 		return a.cooldown(genius, time.Minute)
+	case 503:
+		return a.cooldownFor(genius, time.Minute, "provider_unavailable")
+	default:
+		return a.cooldownFor(genius, time.Minute, "invalid_response")
 	}
 }
 

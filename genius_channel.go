@@ -40,7 +40,7 @@ func (a *agent) channelMusicVideos(channel string) ([]channelVideo, error) {
 		}
 		if (feed.Channel != channel && "UC"+feed.Channel != channel) ||
 			feed.Author != "https://www.youtube.com/channel/"+channel {
-			return nil, 0, retryLater(youtube.name, time.Minute)
+			return nil, 0, invalidResponse(youtube)
 		}
 		var videos []channelVideo
 		for _, entry := range feed.Entries {

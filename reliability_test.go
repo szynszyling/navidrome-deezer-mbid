@@ -84,8 +84,44 @@ func TestNetworkFailuresAreSafeToLogAndRetry(t *testing.T) {
 	_, err := a.fetchJSON(genius, geniusAPI+"/artists/19", "fixture-secret", new(any))
 	logs := strings.Join(messages, "\n")
 	if err == nil || lookupOutcome(err) != "network" || strings.Contains(err.Error()+logs, "fixture-secret") ||
-		!strings.Contains(logs, jpEve) || !strings.Contains(logs, "duration_ms=") {
+		!strings.Contains(logs, jpEve) || !strings.Contains(logs, "could not complete its request to Genius") ||
+		!strings.Contains(logs, "The request took") {
 		t.Fatalf("classified network failure = %v, diagnostics = %s", err, logs)
+	}
+}
+
+func TestArtistDiagnosticsDistinguishMissingTagsFromProviderOutage(t *testing.T) {
+	a := fixtureAgent(t, nil)
+	var messages []string
+	a.log = func(message string) { messages = append(messages, message) }
+	a.config = func(key string) (string, bool) { return "true", key == "diagnostics" }
+	a.send = func(req host.HTTPRequest) (*host.HTTPResponse, error) {
+		if req.URL != mbURL(jpEve) {
+			t.Fatalf("unexpected request %s", req.URL)
+		}
+		return &host.HTTPResponse{
+			StatusCode: 503,
+			Headers:    map[string]string{"Retry-After": "12"},
+			Body:       []byte("private provider response"),
+		}, nil
+	}
+	if _, err := a.GetArtistImages(metadata.ArtistRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(messages, "\n"), "Navidrome supplied no MusicBrainz artist ID") {
+		t.Fatalf("missing tag diagnostics: %v", messages)
+	}
+	messages = nil
+	if _, err := a.GetArtistImages(metadata.ArtistRequest{MBID: jpEve}); err == nil ||
+		!strings.Contains(err.Error(), "MusicBrainz is temporarily unavailable.") ||
+		!strings.HasSuffix(err.Error(), "agent(retry_later:12)") {
+		t.Fatalf("outage error = %v", err)
+	}
+	logs := strings.Join(messages, "\n")
+	if !strings.Contains(logs, "HTTP 503") || !strings.Contains(logs, "Could not verify the MusicBrainz artist ID") ||
+		strings.Contains(logs, "supplied no MusicBrainz artist ID") || strings.Contains(logs, "private provider response") ||
+		strings.Contains(logs, mbURL(jpEve)) {
+		t.Fatalf("outage diagnostics: %s", logs)
 	}
 }
 

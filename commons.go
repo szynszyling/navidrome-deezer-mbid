@@ -48,7 +48,7 @@ func (a *agent) commonsImage(file string) (commonsPortrait, error) {
 			return commonsPortrait{}, negativeTTL, err
 		}
 		if record.Query == nil {
-			return commonsPortrait{}, 0, retryLater(commons.name, time.Minute)
+			return commonsPortrait{}, 0, invalidResponse(commons)
 		}
 		for _, page := range record.Query.Pages {
 			if page.ID <= 0 || len(page.Info) == 0 {
@@ -80,6 +80,7 @@ func (a *agent) commonsImage(file string) (commonsPortrait, error) {
 				return commonsPortrait{PageID: page.ID, Image: metadata.ImageInfo{URL: image, Size: size}}, day, nil
 			}
 		}
+		a.trace("No Wikimedia Commons image met the format, size, and license requirements.")
 		return commonsPortrait{}, negativeTTL, nil
 	})
 }
@@ -115,14 +116,14 @@ func (a *agent) commonsSubjects(pageID int64) ([]string, error) {
 			return nil, negativeTTL, err
 		}
 		if record.Entities == nil {
-			return nil, 0, retryLater(commons.name, time.Minute)
+			return nil, 0, invalidResponse(commons)
 		}
 		entry, ok := record.Entities[mediaID]
 		if !ok || entry.Missing != nil {
 			return nil, negativeTTL, nil
 		}
 		if entry.ID != mediaID {
-			return nil, 0, retryLater(commons.name, time.Minute)
+			return nil, 0, invalidResponse(commons)
 		}
 		var ids []string
 		for _, claim := range append(entry.Statements["P180"], entry.Claims["P180"]...) {
@@ -149,7 +150,9 @@ func (a *agent) commonsArtwork(links artistLinks) ([]metadata.ImageInfo, error) 
 	if !links.CommonsDirect || links.Wikidata != "" {
 		subjects, err := a.commonsSubjects(portrait.PageID)
 		if err != nil || links.Wikidata == "" || singleID(subjects) != links.Wikidata {
-			a.trace("provider=Commons outcome=rejected reason=subject_not_verified")
+			if err == nil {
+				a.trace("Skipped the Wikimedia Commons image because its subject could not be verified.")
+			}
 			return nil, err
 		}
 	}

@@ -37,10 +37,12 @@ def main():
         print("Genius accepted the token.")
         return 0
     if status in (401, 403):
-        print(f"Genius denied access (HTTP {status}). Check the token.", file=sys.stderr)
+        print(f"Genius denied access (HTTP {status}). Check that you copied the client access token.", file=sys.stderr)
         return 1
     if status == 429:
-        print("Genius rate limited the check. Try again later.", file=sys.stderr)
+        print("Genius asked the checker to slow down (HTTP 429). Try again later.", file=sys.stderr)
+    elif status == 503:
+        print("Genius is temporarily unavailable (HTTP 503). Try again later.", file=sys.stderr)
     else:
         print(f"Genius returned HTTP {status}. Token could not be verified.", file=sys.stderr)
     return 2

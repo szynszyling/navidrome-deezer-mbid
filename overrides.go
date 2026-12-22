@@ -24,7 +24,7 @@ func (a *agent) artistOverride(mbid string) artistOverride {
 			continue
 		}
 		if selected.MBID != "" {
-			a.trace("source=administrator outcome=rejected reason=duplicate_override")
+			a.trace("Skipped the artist override because multiple entries use the same MusicBrainz artist ID.")
 			return artistOverride{}
 		}
 		selected = row

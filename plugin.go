@@ -49,16 +49,19 @@ func (a *agent) GetArtistURL(req metadata.ArtistRequest) (*metadata.ArtistURLRes
 		return &metadata.ArtistURLResponse{}, err
 	}
 	if links.Deezer != "" {
-		a.trace("source=Deezer outcome=selected")
+		a.trace("Selected the Deezer artist page.")
 		return &metadata.ArtistURLResponse{URL: "https://www.deezer.com/artist/" + links.Deezer}, nil
 	}
 	profile, err := a.geniusProfileForArtist(links, req.Name)
 	if profile.URL == "" && links.Official != "" {
-		a.trace("source=official_website outcome=selected")
+		a.trace("Selected the official artist website.")
 		return &metadata.ArtistURLResponse{URL: links.Official}, nil
 	}
 	if err == nil && profile.URL == "" {
 		err = links.SupplementError
+	}
+	if profile.URL != "" {
+		a.trace("Selected the Genius artist page.")
 	}
 	return &metadata.ArtistURLResponse{URL: profile.URL}, err
 }
@@ -68,7 +71,7 @@ func (a *agent) GetArtistImages(req metadata.ArtistRequest) (*metadata.ArtistIma
 	result := &metadata.ArtistImagesResponse{Images: []metadata.ImageInfo{}}
 	override := a.artistOverride(a.mbid)
 	if override.PortraitURL != "" {
-		a.trace("source=administrator outcome=selected")
+		a.trace("Selected the portrait from the administrator’s artist override.")
 		result.Images = []metadata.ImageInfo{{URL: override.PortraitURL}}
 		return result, nil
 	}
@@ -81,7 +84,7 @@ func (a *agent) GetArtistImages(req metadata.ArtistRequest) (*metadata.ArtistIma
 		var images []metadata.ImageInfo
 		images, commonsErr = a.commonsArtwork(links)
 		if len(images) > 0 {
-			a.trace("source=Commons outcome=selected")
+			a.trace("Selected a portrait from Wikimedia Commons.")
 			result.Images = images
 			return result, nil
 		}
@@ -90,12 +93,15 @@ func (a *agent) GetArtistImages(req metadata.ArtistRequest) (*metadata.ArtistIma
 	for _, provider := range a.artworkProviders() {
 		var images []metadata.ImageInfo
 		var providerErr error
+		var source string
 		switch provider {
 		case "deezer":
+			source = "Deezer"
 			if links.Deezer != "" {
 				images, providerErr = a.deezerImages(links.Deezer)
 			}
 		case "genius":
+			source = "Genius"
 			var profile geniusProfile
 			profile, providerErr = a.geniusProfileForArtist(links, req.Name)
 			if profile.Image != "" {
@@ -103,7 +109,11 @@ func (a *agent) GetArtistImages(req metadata.ArtistRequest) (*metadata.ArtistIma
 			}
 		}
 		if len(images) > 0 {
-			a.trace("source=%s outcome=selected", provider)
+			if deferredErr != nil {
+				a.trace("Selected a portrait from %s while the preferred lookup waits for a request slot.", source)
+			} else {
+				a.trace("Selected a portrait from %s.", source)
+			}
 			result.Images = images
 			return result, nil
 		}
@@ -124,6 +134,7 @@ func (a *agent) GetArtistImages(req metadata.ArtistRequest) (*metadata.ArtistIma
 		}
 	}
 	if deferredErr != nil {
+		a.trace("No verified fallback portrait was available. Navidrome can retry the lookup.")
 		return result, deferredErr
 	}
 	if commonsErr != nil {
@@ -133,7 +144,7 @@ func (a *agent) GetArtistImages(req metadata.ArtistRequest) (*metadata.ArtistIma
 		return result, permanentErr
 	}
 	if links.SupplementError == nil {
-		a.trace("outcome=missing")
+		a.trace("No verified provider supplied an artist portrait.")
 	}
 	return result, links.SupplementError
 }
@@ -175,7 +186,7 @@ func (a *agent) GetArtistTopSongs(req metadata.TopSongsRequest) (*metadata.TopSo
 		}
 	}
 	if len(result.Songs) > 0 {
-		a.trace("source=Deezer outcome=selected")
+		a.trace("Selected %d top tracks from Deezer.", len(result.Songs))
 	}
 	return result, nil
 }
@@ -187,5 +198,8 @@ func (a *agent) GetArtistBiography(req metadata.ArtistRequest) (*metadata.Artist
 		return &metadata.ArtistBiographyResponse{}, err
 	}
 	bio, err := a.artistBiography(links, req.Name)
+	if bio == "" && err == nil && links.MBID != "" {
+		a.trace("No verified provider supplied a biography in the configured source order.")
+	}
 	return &metadata.ArtistBiographyResponse{Biography: bio}, err
 }

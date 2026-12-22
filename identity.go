@@ -96,7 +96,7 @@ func (a *agent) wikidataArtist(qid string) (wikidataArtist, error) {
 			return wikidataArtist{}, negativeTTL, nil
 		}
 		if !ok || entity.ID != resolved {
-			return wikidataArtist{}, 0, retryLater(wikidata.name, time.Minute)
+			return wikidataArtist{}, 0, invalidResponse(wikidata)
 		}
 		result := wikidataArtist{ID: resolved, Wikipedia: make(map[string]string)}
 		for site, link := range entity.Sitelinks {
@@ -165,7 +165,16 @@ func (a *agent) artistLinks(rawMBID string) (links artistLinks, err error) {
 	links, err = a.musicBrainzLinks(rawMBID)
 	defer func() {
 		if links.MBID == "" {
-			a.trace("outcome=unresolved reason=missing_or_unverified_mbid")
+			switch {
+			case strings.TrimSpace(rawMBID) == "":
+				a.trace("Skipped lookup because Navidrome supplied no MusicBrainz artist ID.")
+			case normalizedMBID(rawMBID) == "":
+				a.trace("Skipped lookup because Navidrome supplied an invalid MusicBrainz artist ID.")
+			case err != nil:
+				a.trace("Could not verify the MusicBrainz artist ID. %s", lookupMessage(err))
+			default:
+				a.trace("MusicBrainz has no artist record for this ID.")
+			}
 			return
 		}
 		override := a.artistOverride(normalizedMBID(rawMBID))
@@ -176,11 +185,40 @@ func (a *agent) artistLinks(rawMBID string) (links artistLinks, err error) {
 			links.Genius = geniusReference{ID: override.GeniusID}
 			links.GeniusSupplemental = false
 		}
-		a.trace("effective_mbid=%s deezer=%q genius_id=%q genius_slug=%q wikidata=%q youtube=%q",
-			links.MBID, links.Deezer, links.Genius.ID, links.Genius.Slug, links.Wikidata, links.YouTube)
-		if links.DeezerConflict || links.Genius.Conflict || links.YouTubeConflict || links.CommonsConflict {
-			a.trace("outcome=rejected reason=conflicting_identity deezer=%t genius=%t youtube=%t commons=%t",
-				links.DeezerConflict, links.Genius.Conflict, links.YouTubeConflict, links.CommonsConflict)
+		if !a.diagnostics {
+			return
+		}
+		var identifiers, conflicts []string
+		for _, entry := range []struct {
+			label, id string
+		}{
+			{"Deezer artist", links.Deezer}, {"Genius artist", links.Genius.ID},
+			{"Genius profile", links.Genius.Slug}, {"Wikidata item", links.Wikidata},
+			{"YouTube channel", links.YouTube},
+		} {
+			if entry.id != "" {
+				identifiers = append(identifiers, entry.label+" "+entry.id)
+			}
+		}
+		if len(identifiers) == 0 {
+			a.trace("Verified MusicBrainz artist %s.", links.MBID)
+		} else {
+			a.trace("Verified MusicBrainz artist %s with links to %s.", links.MBID, strings.Join(identifiers, ", "))
+		}
+		for _, entry := range []struct {
+			label    string
+			conflict bool
+		}{
+			{"Deezer", links.DeezerConflict}, {"Genius", links.Genius.Conflict},
+			{"YouTube", links.YouTubeConflict}, {"Wikimedia Commons", links.CommonsConflict},
+			{"official website", links.OfficialConflict},
+		} {
+			if entry.conflict {
+				conflicts = append(conflicts, entry.label)
+			}
+		}
+		if len(conflicts) > 0 {
+			a.trace("Skipped conflicting artist links for %s.", strings.Join(conflicts, ", "))
 		}
 	}()
 	if err != nil || links.Wikidata == "" {
@@ -191,9 +229,14 @@ func (a *agent) artistLinks(rawMBID string) (links artistLinks, err error) {
 		links.SupplementError = err
 		return links, nil
 	}
-	if entity.ID == "" || (len(entity.MBIDs) > 0 && !slices.Contains(entity.MBIDs, links.MBID) &&
-		!slices.Contains(entity.MBIDs, normalizedMBID(rawMBID))) {
-		a.trace("provider=Wikidata outcome=rejected reason=missing_or_mismatched_entity id=%s", links.Wikidata)
+	if entity.ID == "" {
+		a.trace("The linked Wikidata item %s is missing.", links.Wikidata)
+		links.Wikidata = ""
+		return links, nil
+	}
+	if len(entity.MBIDs) > 0 && !slices.Contains(entity.MBIDs, links.MBID) &&
+		!slices.Contains(entity.MBIDs, normalizedMBID(rawMBID)) {
+		a.trace("Skipped Wikidata item %s because it links to a different MusicBrainz artist.", links.Wikidata)
 		links.Wikidata = ""
 		return links, nil
 	}
@@ -216,7 +259,7 @@ func (a *agent) artistLinks(rawMBID string) (links artistLinks, err error) {
 			links.Genius = entity.Genius
 			links.GeniusSupplemental = entity.Genius != (geniusReference{})
 		} else if links.Genius.merge(entity.Genius).Conflict && !links.Genius.Conflict {
-			a.trace("provider=Genius outcome=ignored reason=musicbrainz_link_takes_precedence source=Wikidata")
+			a.trace("Used the direct MusicBrainz link after Wikidata supplied a conflicting Genius profile.")
 		}
 		links.YouTube, links.YouTubeConflict = mergeIdentifier(links.YouTube, links.YouTubeConflict, entity.Channels)
 		links.Official, links.OfficialConflict = mergeIdentifier(links.Official, links.OfficialConflict, entity.Official)
